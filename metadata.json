@@ -1,0 +1,6 @@
+{
+  "name": "Roomee",
+  "description": "An Airbnb-style platform for student accommodations and hostels in Hazaribagh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
