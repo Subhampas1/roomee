@@ -8,6 +8,7 @@ data class PropertyListing(
     val rentPerMonth: Int = 0,
     val deposit: Int = 0,
     val roomType: String = "", // "Single Room", "Shared Room", "PG"
+    val roomsAvailable: Int = 1,
     val genderAllowed: String = "", // "Boys", "Girls", "Co-ed"
     val amenities: String = "", // Comma separated for now
     val ownerName: String = "",

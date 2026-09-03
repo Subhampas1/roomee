@@ -281,6 +281,11 @@ fun PropertyDetailsScreen(
                         value = property.roomType
                     )
                     QuickInfoItem(
+                        icon = Icons.Default.Bed,
+                        label = "Available",
+                        value = "${property.roomsAvailable} Room(s)"
+                    )
+                    QuickInfoItem(
                         icon = Icons.Default.Wc,
                         label = "Gender",
                         value = property.genderAllowed

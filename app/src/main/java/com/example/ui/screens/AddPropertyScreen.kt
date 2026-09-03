@@ -47,6 +47,7 @@ fun AddPropertyScreen(
     var locality by remember { mutableStateOf("") }
     var rent by remember { mutableStateOf("") }
     var deposit by remember { mutableStateOf("") }
+    var roomsAvailable by remember { mutableStateOf("1") }
     
     var roomType by remember { mutableStateOf("Single Room") }
     var roomTypeExpanded by remember { mutableStateOf(false) }
@@ -235,6 +236,15 @@ fun AddPropertyScreen(
                 )
             }
             
+            OutlinedTextField(
+                value = roomsAvailable,
+                onValueChange = { roomsAvailable = it },
+                label = { Text("Rooms Available") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 // Room Type Dropdown
                 ExposedDropdownMenuBox(
@@ -353,6 +363,7 @@ fun AddPropertyScreen(
                         rentPerMonth = rent.toIntOrNull() ?: 0,
                         deposit = deposit.toIntOrNull() ?: 0,
                         roomType = roomType,
+                        roomsAvailable = roomsAvailable.toIntOrNull() ?: 1,
                         genderAllowed = genderAllowed,
                         amenities = amenities,
                         ownerName = ownerName.ifBlank { currentUserProfile?.name ?: "Host" },
