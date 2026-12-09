@@ -3,65 +3,125 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.*
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Bathtub
 import androidx.compose.material.icons.filled.Bed
-import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MeetingRoom
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Message
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.VisitRequest
+import com.example.data.normalizeGenderDisplay
+import com.example.data.normalizeRoomTypeDisplay
 import com.example.ui.components.AuthBottomSheet
+import com.example.ui.components.BookingBottomSheet
+import com.example.ui.components.ChatSheet
+import com.example.ui.components.FavoriteHeartButton
+import com.example.ui.components.RoomeeAsyncImage
+import com.example.ui.theme.VerifiedEmerald
+import com.example.ui.theme.VerifiedEmeraldContainer
+import com.example.utils.LocationUtils
 import com.example.viewmodel.RoomeeViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,74 +133,278 @@ fun PropertyDetailsScreen(
     viewModel: RoomeeViewModel,
     onBack: () -> Unit,
     isModal: Boolean = false,
+    onViewBookings: (() -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val listings by viewModel.uiState.collectAsStateWithLifecycle()
-    val property = listings.find { it.id == propertyId }
+    val allListings by viewModel.allListingsRaw.collectAsStateWithLifecycle()
+    val property = listings.find { it.id == propertyId } ?: allListings.find { it.id == propertyId }
     val context = LocalContext.current
 
     var showBookingSheet by remember { mutableStateOf(false) }
+    var bookingInitialMode by remember { mutableStateOf("Book Room") }
     var showChatSheet by remember { mutableStateOf(false) }
+    var showCallbackDialog by remember { mutableStateOf(false) }
+    var confirmedCallbackRequest by remember { mutableStateOf<VisitRequest?>(null) }
     var showAuthSheet by remember { mutableStateOf(false) }
-    var showConfirmationDialog by remember { mutableStateOf(false) }
-    var showSuccessAnimation by remember { mutableStateOf(false) }
+    var pendingAction by remember { mutableStateOf<String?>(null) }
     var showEditPropertyDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var galleryStartPage by remember { mutableStateOf<Int?>(null) }
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val currentUserEmail by viewModel.currentUserEmail.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoritePropertyIds.collectAsStateWithLifecycle()
+    val isFavorite = property != null && property.id.isNotBlank() && property.id in favoriteIds
     val isAdmin = currentUserProfile?.role == "Admin"
+    val coroutineScope = rememberCoroutineScope()
+
+    if (isModal) {
+        BackHandler { onBack() }
+    }
 
     if (showAuthSheet) {
         AuthBottomSheet(
             viewModel = viewModel,
-            title = "Sign In to Book",
-            subtitle = "Please sign in to send booking & visit requests",
-            onDismissRequest = { showAuthSheet = false },
+            title = "Sign In to Continue",
+            subtitle = "Sign in to reserve rooms, request a callback, or message the host",
+            onDismissRequest = {
+                showAuthSheet = false
+                pendingAction = null
+            },
             onAuthComplete = {
                 showAuthSheet = false
-                showBookingSheet = true
+                when (pendingAction) {
+                    "chat" -> showChatSheet = true
+                    "book" -> showBookingSheet = true
+                    "callback" -> showCallbackDialog = true
+                }
+                pendingAction = null
             }
         )
     }
 
     if (property == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Property not found")
+        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(16.dp)
+                    .align(Alignment.TopStart)
+            ) {
+                Icon(
+                    imageVector = if (isModal) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back"
+                )
+            }
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Property not found", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = onBack) {
+                    Text("Go Back")
+                }
+            }
         }
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Main Scrollable Content
-        Column(
+    val photos = remember(property.imageUrl, property.imageUrls) {
+        val list = property.imageUrls
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        if (property.imageUrl.isNotBlank() && !list.contains(property.imageUrl.trim())) {
+            list.add(0, property.imageUrl.trim())
+        }
+        list.distinct()
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 16.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "₹${property.rentPerMonth}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "/mo",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = if (property.roomsAvailable > 0) "No booking fee • Deposit ₹${property.deposit}" else "Schedule visit / waitlist",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (property.roomsAvailable > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    bookingInitialMode = "Schedule Visit"
+                                    if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
+                                        showBookingSheet = true
+                                    } else {
+                                        pendingAction = "book"
+                                        showAuthSheet = true
+                                    }
+                                },
+                                modifier = Modifier.height(48.dp),
+                                shape = MaterialTheme.shapes.large,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Visit")
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                bookingInitialMode = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit"
+                                if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
+                                    showBookingSheet = true
+                                } else {
+                                    pendingAction = "book"
+                                    showAuthSheet = true
+                                }
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("request_to_book_button"),
+                            shape = MaterialTheme.shapes.large,
+                            contentPadding = PaddingValues(horizontal = 18.dp)
+                        ) {
+                            Text(
+                                text = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 100.dp) // Space for bottom bar
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.background)
         ) {
-            // Hero Image
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp)
+            ) {
+            // Multi-Photo Carousel Hero
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(320.dp)
+                    .height(260.dp)
             ) {
-                if (property.imageUrl.isNotEmpty()) {
-                    val baseModifier = Modifier.fillMaxSize()
-                    val imageModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null && !isModal) {
-                        with(sharedTransitionScope) {
-                            baseModifier.sharedElement(
-                                rememberSharedContentState(key = "image-${property.id}"),
-                                animatedVisibilityScope = animatedVisibilityScope
+                if (photos.isNotEmpty()) {
+                    val pagerState = rememberPagerState(pageCount = { photos.size })
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val baseModifier = Modifier.fillMaxSize()
+                        val imageModifier = if (
+                            page == 0 &&
+                            sharedTransitionScope != null &&
+                            animatedVisibilityScope != null &&
+                            !isModal &&
+                            property.id.isNotBlank()
+                        ) {
+                            with(sharedTransitionScope) {
+                                baseModifier.sharedElement(
+                                    rememberSharedContentState(key = "image-${property.id}"),
+                                    animatedVisibilityScope = animatedVisibilityScope
+                                )
+                            }
+                        } else baseModifier
+
+                        RoomeeAsyncImage(
+                            imageUrl = photos[page],
+                            contentDescription = "Property photo ${page + 1}",
+                            modifier = imageModifier.clickable { galleryStartPage = page },
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+
+                    if (photos.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 52.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(photos.size) { index ->
+                                val isCurrent = pagerState.currentPage == index
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (isCurrent) 20.dp else 7.dp,
+                                    label = "pager_dot"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .height(7.dp)
+                                        .width(dotWidth)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isCurrent) Color.White else Color.White.copy(alpha = 0.45f)
+                                        )
+                                        .clickable {
+                                            coroutineScope.launch { pagerState.animateScrollToPage(index) }
+                                        }
+                                )
+                            }
+                        }
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 28.dp)
+                                .clickable { galleryStartPage = pagerState.currentPage }
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${photos.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
-                    } else baseModifier
-
-                    AsyncImage(
-                        model = property.imageUrl,
-                        contentDescription = "Property Image",
-                        modifier = imageModifier,
-                        contentScale = ContentScale.Crop
-                    )
+                    }
                 } else {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
@@ -156,28 +420,73 @@ fun PropertyDetailsScreen(
                         )
                     }
                 }
-                
-                // Gradient overlay at the bottom of the image for smooth transition
+
+                // Top dark scrim for floating controls
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(100.dp)
-                        .align(Alignment.BottomCenter)
+                        .height(96.dp)
+                        .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.background
-                                )
+                                colors = listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)
                             )
                         )
                 )
+
+                // Bottom fade into background
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(80.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, MaterialTheme.colorScheme.background)
+                            )
+                        )
+                )
+
+                // Verification / Availability pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 20.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (property.isVerified) {
+                        Surface(
+                            color = VerifiedEmeraldContainer,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, VerifiedEmerald.copy(alpha = 0.3f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = VerifiedEmerald, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Verified Stay", style = MaterialTheme.typography.labelSmall, color = VerifiedEmerald)
+                            }
+                        }
+                    }
+                    Surface(
+                        color = if (property.roomsAvailable > 0) MaterialTheme.colorScheme.surface.copy(alpha = 0.92f) else MaterialTheme.colorScheme.errorContainer,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = if (property.roomsAvailable > 0) "${property.roomsAvailable} Room(s) Left" else "Full • Waitlist",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (property.roomsAvailable > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
             }
 
-            // Admin Control Panel if Admin
             if (isAdmin) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -202,7 +511,7 @@ fun PropertyDetailsScreen(
                                 )
                             }
                             Text(
-                                text = if (property.isVerified) "Status: Verified" else "Status: Unverified",
+                                text = if (property.isVerified) "Verified" else "Unverified",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -213,11 +522,15 @@ fun PropertyDetailsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilledTonalButton(
-                                onClick = { viewModel.togglePropertyVerification(property.id, !property.isVerified) },
+                                onClick = {
+                                    if (property.id.isNotBlank()) {
+                                        viewModel.togglePropertyVerification(property.id, !property.isVerified)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                Text(if (property.isVerified) "Mark Unverified" else "Verify Listing", style = MaterialTheme.typography.labelMedium)
+                                Text(if (property.isVerified) "Mark Unverified" else "Verify", style = MaterialTheme.typography.labelMedium)
                             }
                             OutlinedButton(
                                 onClick = { showEditPropertyDialog = true },
@@ -238,26 +551,23 @@ fun PropertyDetailsScreen(
                 }
             }
 
-            // Property Details Content
-            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                
-                // Title and Location
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text(
                     text = property.title,
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 6.dp)
                 )
-                
-                Spacer(modifier = Modifier.height(12.dp))
-                
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        Icons.Default.LocationOn, 
-                        contentDescription = null, 
-                        tint = MaterialTheme.colorScheme.primary, 
-                        modifier = Modifier.size(20.dp)
+                        Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -268,428 +578,480 @@ fun PropertyDetailsScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Quick Info Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    QuickInfoItem(
-                        icon = Icons.Default.MeetingRoom,
-                        label = "Type",
-                        value = property.roomType
-                    )
-                    QuickInfoItem(
-                        icon = Icons.Default.Bed,
-                        label = "Available",
-                        value = "${property.roomsAvailable} Room(s)"
-                    )
-                    QuickInfoItem(
-                        icon = Icons.Default.Wc,
-                        label = "Gender",
-                        value = property.genderAllowed
-                    )
-                    QuickInfoItem(
-                        icon = Icons.Default.AttachMoney,
-                        label = "Deposit",
-                        value = "₹${property.deposit}"
-                    )
-                    if (property.isVerified) {
-                        QuickInfoItem(
-                            icon = Icons.Default.Verified,
-                            label = "Status",
-                            value = "Verified",
-                            tint = Color(0xFF4CAF50)
-                        )
-                    }
+                val landmarks = remember(property.lat, property.lng) {
+                    listOf(
+                        "VBU" to LocationUtils.calculateDistance(24.0110, 85.3620, property.lat, property.lng),
+                        "St. Columba's" to LocationUtils.calculateDistance(23.9985, 85.3582, property.lat, property.lng),
+                        "Annada College" to LocationUtils.calculateDistance(23.9900, 85.3595, property.lat, property.lng)
+                    ).sortedBy { it.second }
                 }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                // About Section
-                Text(
-                    text = "About this place", 
-                    style = MaterialTheme.typography.titleLarge, 
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = property.description,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp)
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Amenities
-                Text(
-                    text = "Amenities", 
-                    style = MaterialTheme.typography.titleLarge, 
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                
+                Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val amenitiesList = property.amenities.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    if (amenitiesList.isEmpty()) {
-                        Text("No amenities listed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        amenitiesList.forEach { amenity ->
-                            val (icon, tintColor) = getAmenityIconAndColor(amenity, MaterialTheme.colorScheme.primary)
+                    landmarks.forEach { (name, km) ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.width(160.dp) // creates a nice grid-like feel
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = icon, 
-                                    contentDescription = null, 
-                                    tint = tintColor, 
-                                    modifier = Modifier.size(24.dp)
+                                    Icons.Default.NearMe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = amenity, 
-                                    style = MaterialTheme.typography.bodyLarge, 
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
+                                    text = "$name • ${String.format(Locale.US, "%.1f", km)} km",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Specs Grid Cards
+                val normalizedRoomType = normalizeRoomTypeDisplay(property.roomType)
+                val normalizedGender = normalizeGenderDisplay(property.genderAllowed).ifBlank { "All Stays" }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SpecTile(
+                        icon = Icons.Default.MeetingRoom,
+                        label = "Type",
+                        value = normalizedRoomType,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpecTile(
+                        icon = Icons.Default.Bed,
+                        label = "Available",
+                        value = "${property.roomsAvailable} Room(s)",
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpecTile(
+                        icon = Icons.Default.Wc,
+                        label = "Preference",
+                        value = normalizedGender,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Move-In Transparency Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AttachMoney, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Rent & Deposit Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Monthly Rent", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("₹${property.rentPerMonth}/mo", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Refundable Security Deposit", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("₹${property.deposit}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Booking & Platform Fee", style = MaterialTheme.typography.bodyMedium, color = VerifiedEmerald)
+                            Text("₹0 (Free)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = VerifiedEmerald)
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "About this stay",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = property.description.ifBlank { "Well-maintained accommodation in ${property.locality} with convenient access to nearby colleges and essentials." },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "Amenities",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val amenitiesList = property.amenities.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                if (amenitiesList.isEmpty()) {
+                    Text("No amenities listed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        amenitiesList.forEach { amenity ->
+                            val (icon, tintColor) = getAmenityIconAndColor(amenity, MaterialTheme.colorScheme.primary)
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(imageVector = icon, contentDescription = null, tint = tintColor, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = amenity, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Host Section
                 Text(
-                    text = "Hosted by", 
-                    style = MaterialTheme.typography.titleLarge, 
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    text = "Hosted by",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(56.dp)
+                                modifier = Modifier.size(54.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Person, 
-                                    contentDescription = null, 
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer, 
-                                    modifier = Modifier.padding(12.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    val initial = property.ownerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "H"
+                                    Text(
+                                        text = initial,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = property.ownerName, 
-                                    style = MaterialTheme.typography.titleMedium, 
+                                    text = property.ownerName.ifBlank { "Verified Host" },
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp), tint = VerifiedEmerald)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Identity Verified Host",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        val isOwnerViewing = !currentUserEmail.isNullOrBlank() &&
+                            property.ownerEmail.equals(currentUserEmail, ignoreCase = true)
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Property Host", 
-                                    style = MaterialTheme.typography.bodyMedium, 
+                                    text = stringResource(R.string.host_privacy_note),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        Button(
-                            onClick = {
-                                if (currentUserProfile != null) {
-                                    viewModel.submitVisitRequest(property.id, property.title, "Message Request", "")
-                                    android.widget.Toast.makeText(context, "Message request sent. Check bookings tab.", android.widget.Toast.LENGTH_SHORT).show()
-                                } else {
-                                    showAuthSheet = true
+                        if (isOwnerViewing && !isAdmin) {
+                            FilledTonalButton(
+                                onClick = {
+                                    if (onViewBookings != null) {
+                                        onViewBookings()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "Open the Bookings tab to chat with or call applicants.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("details_owner_manage_button"),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Manage Inquiries & Callbacks")
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (!currentUserEmail.isNullOrBlank()) {
+                                            if (property.id.isNotBlank()) showChatSheet = true
+                                        } else {
+                                            pendingAction = "chat"
+                                            showAuthSheet = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("details_message_host_button"),
+                                    shape = MaterialTheme.shapes.medium
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Message")
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = MaterialTheme.shapes.large
-                        ) {
-                            Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Message Host")
-                        }
-                        
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = {
-                                if (currentUserProfile != null) {
-                                    viewModel.submitVisitRequest(property.id, property.title, "Call Request", "")
-                                    android.widget.Toast.makeText(context, "Call request sent. Check bookings tab.", android.widget.Toast.LENGTH_SHORT).show()
-                                } else {
-                                    showAuthSheet = true
+
+                                OutlinedButton(
+                                    onClick = {
+                                        if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
+                                            showCallbackDialog = true
+                                        } else {
+                                            pendingAction = "callback"
+                                            showAuthSheet = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("details_request_call_button"),
+                                    shape = MaterialTheme.shapes.medium
+                                ) {
+                                    Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.request_call_cta))
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = MaterialTheme.shapes.large
-                        ) {
-                            Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Call Host")
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(32.dp))
             }
         }
 
-        // Floating Back/Close Button
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        // Top Floating Actions (Back + Share)
+        Row(
             modifier = Modifier
-                .padding(top = 16.dp, start = 16.dp)
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable { onBack() }
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = if (isModal) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Close",
-                modifier = Modifier.padding(10.dp),
-                tint = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        // Sticky Bottom Booking Bar
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 16.dp
-        ) {
-            Row(
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                shadowElevation = 4.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable { onBack() }
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = "₹${property.rentPerMonth}", 
-                            style = MaterialTheme.typography.headlineSmall, 
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "/mo", 
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                    }
+                Icon(
+                    imageVector = if (isModal) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    modifier = Modifier.padding(12.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (property.id.isNotBlank()) {
+                    FavoriteHeartButton(
+                        isFavorite = isFavorite,
+                        onToggle = { viewModel.toggleFavorite(property.id) },
+                        modifier = Modifier.size(48.dp),
+                        testTagName = "details_favorite_button"
+                    )
                 }
-                Button(
-                    onClick = {
-                        if (currentUserProfile != null) {
-                            showBookingSheet = true
-                        } else {
-                            showAuthSheet = true
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "Check out ${property.title} in ${property.locality} on Roomee — ₹${property.rentPerMonth}/mo (${property.roomsAvailable} room(s) available)."
+                                )
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Property"))
                         }
-                    },
-                    modifier = Modifier.height(52.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    contentPadding = PaddingValues(horizontal = 24.dp)
                 ) {
-                    Text("Request to Book", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Share Property",
+                        modifier = Modifier.padding(12.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
     }
+    }
 
-    // Modal Bottom Sheet & Dialogs
+    val chatUserEmail = currentUserEmail
+    if (showChatSheet && !chatUserEmail.isNullOrBlank() && property.id.isNotBlank()) {
+        ChatSheet(
+            propertyId = property.id,
+            finderEmail = chatUserEmail,
+            chatTitle = property.ownerName.ifBlank { "Property Host" },
+            propertySubtitle = property.title,
+            otherPartyLabel = "Host",
+            viewModel = viewModel,
+            onDismissRequest = { showChatSheet = false }
+        )
+    }
 
-    if (showChatSheet) {
-        val email = viewModel.currentUserEmail.collectAsStateWithLifecycle().value
-        if (email != null) {
-            com.example.ui.components.ChatSheet(
-                propertyId = property.id,
-                finderEmail = email,
-                chatTitle = property.ownerName,
-                viewModel = viewModel,
-                onDismissRequest = { showChatSheet = false }
-            )
-        } else {
-            showChatSheet = false
-            showAuthSheet = true
-        }
+    if (showCallbackDialog) {
+        CallbackRequestDialog(
+            propertyTitle = property.title,
+            hostName = property.ownerName.ifBlank { "the host" },
+            initialPhone = currentUserProfile?.phone.orEmpty(),
+            onDismiss = { showCallbackDialog = false },
+            onSubmit = { phone, timeWindow, note, onDone ->
+                val dateFmt = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
+                val todayDate = dateFmt.format(Date())
+                viewModel.submitVisitRequest(
+                    propertyId = property.id,
+                    propertyTitle = property.title,
+                    date = todayDate,
+                    timeSlot = timeWindow,
+                    ownerEmail = property.ownerEmail,
+                    bookingType = "Callback Request",
+                    notes = note,
+                    contactPhone = phone
+                ) { ok, created ->
+                    onDone()
+                    if (ok) {
+                        showCallbackDialog = false
+                        confirmedCallbackRequest = created
+                    }
+                }
+            }
+        )
+    }
+
+    confirmedCallbackRequest?.let { created ->
+        AlertDialog(
+            onDismissRequest = { confirmedCallbackRequest = null },
+            title = { Text("Callback Request Sent!", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Your mobile number (${created.requesterPhone}) has been shared securely with ${property.ownerName.ifBlank { "the host" }}.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (created.bookingCode.isNotBlank()) {
+                        Text(
+                            text = "Reference: #${created.bookingCode} • ${created.timeSlot}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (onViewBookings != null) {
+                    Button(
+                        onClick = {
+                            confirmedCallbackRequest = null
+                            onViewBookings()
+                        }
+                    ) {
+                        Text("View Bookings")
+                    }
+                } else {
+                    Button(onClick = { confirmedCallbackRequest = null }) {
+                        Text("Done")
+                    }
+                }
+            },
+            dismissButton = {
+                if (onViewBookings != null) {
+                    TextButton(onClick = { confirmedCallbackRequest = null }) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
     }
 
     if (showBookingSheet) {
-        var date by remember { mutableStateOf("") }
-        val datePickerState = rememberDatePickerState()
-
-        ModalBottomSheet(
+        BookingBottomSheet(
+            property = property,
+            userProfile = currentUserProfile,
+            viewModel = viewModel,
+            initialMode = bookingInitialMode,
             onDismissRequest = { showBookingSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 40.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                Text(
-                    text = "Request to Visit Property",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-
-                var showDatePicker by remember { mutableStateOf(false) }
-
-                val selectedMillis = datePickerState.selectedDateMillis
-
-                val dateFormatter = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
-                date = if (selectedMillis != null) dateFormatter.format(Date(selectedMillis)) else ""
-                
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = {},
-                    label = { Text("Select Visit Date") },
-                    readOnly = true,
-                    enabled = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showDatePicker = true },
-                    trailingIcon = {
-                        Icon(Icons.Default.DateRange, contentDescription = "Pick Date", modifier = Modifier.clickable { showDatePicker = true })
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                        disabledBorderColor = MaterialTheme.colorScheme.outline,
-                        disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    shape = MaterialTheme.shapes.large
-                )
-
-                if (showDatePicker) {
-                    DatePickerDialog(
-                        onDismissRequest = { showDatePicker = false },
-                        confirmButton = {
-                            TextButton(onClick = { showDatePicker = false }) { Text("OK") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
-                        }
-                    ) {
-                        DatePicker(
-                            state = datePickerState
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = { showConfirmationDialog = true },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    enabled = date.isNotBlank(),
-                    shape = MaterialTheme.shapes.extraLarge
-                ) {
-                    Text("Submit Request", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (showConfirmationDialog) {
-            AlertDialog(
-                onDismissRequest = { showConfirmationDialog = false },
-                title = { Text("Confirm Request", fontWeight = FontWeight.Bold) },
-                text = { Text("You are requesting to visit ${property.title} on $date. Do you want to proceed?") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.submitVisitRequest(property.id, property.title, date, "")
-                            showConfirmationDialog = false
-                            showBookingSheet = false
-                            showSuccessAnimation = true
-                        }
-                    ) {
-                        Text("Confirm")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showConfirmationDialog = false }) {
-                        Text("Cancel")
-                    }
-                }
-            )
-        }
+            onViewBookings = onViewBookings
+        )
     }
 
-    if (showSuccessAnimation) {
-        Dialog(onDismissRequest = { }) {
-            val scale = remember { Animatable(0f) }
-            LaunchedEffect(Unit) {
-                scale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow
-                    )
-                )
-                delay(1500)
-                showSuccessAnimation = false
-            }
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Success",
-                        tint = Color(0xFF4CAF50),
-                        modifier = Modifier
-                            .size(100.dp)
-                            .scale(scale.value)
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        "Request Sent!",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-    }
-
-    // Admin Edit Property Dialog
     if (showEditPropertyDialog) {
         AdminEditPropertyDialog(
             listing = property,
@@ -701,7 +1063,6 @@ fun PropertyDetailsScreen(
         )
     }
 
-    // Admin Delete Confirmation Dialog
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
@@ -710,9 +1071,13 @@ fun PropertyDetailsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteListing(property.id) {
+                        if (property.id.isNotBlank()) {
+                            viewModel.deleteListing(property.id) {
+                                showDeleteConfirmDialog = false
+                                onBack()
+                            }
+                        } else {
                             showDeleteConfirmDialog = false
-                            onBack()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -727,54 +1092,298 @@ fun PropertyDetailsScreen(
             }
         )
     }
+
+    galleryStartPage?.let { initialPage ->
+        if (photos.isNotEmpty()) {
+            FullScreenPhotoGalleryDialog(
+                photos = photos,
+                initialPage = initialPage.coerceIn(0, photos.lastIndex),
+                title = property.title,
+                onDismiss = { galleryStartPage = null }
+            )
+        }
+    }
 }
 
 @Composable
-fun QuickInfoItem(icon: ImageVector, label: String, value: String, tint: Color = MaterialTheme.colorScheme.primary) {
-    Column(horizontalAlignment = Alignment.Start) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(28.dp)
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+private fun FullScreenPhotoGalleryDialog(
+    photos: List<String>,
+    initialPage: Int,
+    title: String,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { photos.size })
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("photo_gallery_dialog"),
+            color = Color.Black
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    var scale by remember(page) { mutableFloatStateOf(1f) }
+                    var offsetX by remember(page) { mutableFloatStateOf(0f) }
+                    var offsetY by remember(page) { mutableFloatStateOf(0f) }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(page) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (scale > 1.05f) {
+                                            scale = 1f
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        } else {
+                                            scale = 2.2f
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(page) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = nextScale
+                                    if (nextScale > 1f) {
+                                        offsetX += pan.x
+                                        offsetY += pan.y
+                                    } else {
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RoomeeAsyncImage(
+                            imageUrl = photos[page],
+                            contentDescription = "$title photo ${page + 1}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offsetX
+                                    translationY = offsetY
+                                }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${photos.size} • Double-tap to zoom",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            .testTag("close_gallery_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close Gallery", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
     }
 }
 
 private fun getAmenityIconAndColor(amenity: String, defaultColor: Color): Pair<ImageVector, Color> {
     val lower = amenity.lowercase()
     return when {
-        lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("internet") -> 
-            Pair(Icons.Default.Wifi, Color(0xFF2196F3)) // Blue
-        lower.contains("laundry") || lower.contains("washing") -> 
-            Pair(Icons.Default.LocalLaundryService, Color(0xFF00BCD4)) // Cyan
-        lower.contains("bath") || lower.contains("attached") -> 
-            Pair(Icons.Default.Bathtub, Color(0xFF009688)) // Teal
-        lower.contains("kitchen") || lower.contains("cook") -> 
-            Pair(Icons.Default.Kitchen, Color(0xFFFF9800)) // Orange
-        lower.contains("tv") || lower.contains("television") -> 
-            Pair(Icons.Default.Tv, Color(0xFF9C27B0)) // Purple
-        lower.contains("ac") || lower.contains("air condition") || lower.contains("a/c") -> 
-            Pair(Icons.Default.AcUnit, Color(0xFF03A9F4)) // Light Blue
-        lower.contains("park") || lower.contains("garage") -> 
-            Pair(Icons.Default.LocalParking, Color(0xFF795548)) // Brown
-        lower.contains("food") || lower.contains("meal") || lower.contains("tiffin") -> 
-            Pair(Icons.Default.Restaurant, Color(0xFFE91E63)) // Pink
+        lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("internet") ->
+            Pair(Icons.Default.Wifi, Color(0xFF155FA8))
+        lower.contains("laundry") || lower.contains("washing") ->
+            Pair(Icons.Default.LocalLaundryService, Color(0xFF00838F))
+        lower.contains("bath") || lower.contains("attached") ->
+            Pair(Icons.Default.Bathtub, Color(0xFF00796B))
+        lower.contains("kitchen") || lower.contains("cook") ->
+            Pair(Icons.Default.Kitchen, Color(0xFFE65100))
+        lower.contains("tv") || lower.contains("television") ->
+            Pair(Icons.Default.Tv, Color(0xFF6A1B9A))
+        lower.contains("ac") || lower.contains("air condition") || lower.contains("a/c") ->
+            Pair(Icons.Default.AcUnit, Color(0xFF0277BD))
+        lower.contains("park") || lower.contains("garage") ->
+            Pair(Icons.Default.LocalParking, Color(0xFF5D4037))
+        lower.contains("food") || lower.contains("meal") || lower.contains("tiffin") ->
+            Pair(Icons.Default.Restaurant, Color(0xFFC2185B))
         else -> Pair(Icons.Default.CheckCircle, defaultColor)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CallbackRequestDialog(
+    propertyTitle: String,
+    hostName: String,
+    initialPhone: String,
+    onDismiss: () -> Unit,
+    onSubmit: (phone: String, timeWindow: String, note: String, onDone: () -> Unit) -> Unit
+) {
+    var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
+    val timeWindows = remember {
+        listOf("Anytime Today", "Morning (9–12)", "Afternoon (12–4)", "Evening (4–8)")
+    }
+    var selectedWindow by remember { mutableStateOf("Anytime Today") }
+    var note by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
 
+    val digitCount = phone.count { it.isDigit() }
+    val isPhoneValid = digitCount >= 10
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = {
+            Column {
+                Text(stringResource(R.string.callback_request_title), fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = propertyTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                ) {
+                    Text(
+                        text = "Your mobile number will be shared with $hostName so they can call you directly. Host phone numbers stay private.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { if (it.length <= 15) phone = it },
+                    label = { Text("Your Mobile Number *") },
+                    placeholder = { Text("10-digit mobile number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    isError = phone.isNotBlank() && !isPhoneValid,
+                    supportingText = {
+                        if (phone.isNotBlank() && !isPhoneValid) {
+                            Text("Enter a valid 10-digit mobile number")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("callback_phone_input")
+                )
+
+                Text(
+                    text = "Preferred Call Time",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    timeWindows.forEach { window ->
+                        FilterChip(
+                            selected = selectedWindow == window,
+                            onClick = { selectedWindow = window },
+                            label = { Text(window, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { if (it.length <= 300) note = it },
+                    label = { Text("Short Note (Optional)") },
+                    placeholder = { Text("e.g. Interested in Single Bed for next month") },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("callback_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    isSubmitting = true
+                    onSubmit(phone.trim(), selectedWindow, note.trim()) {
+                        isSubmitting = false
+                    }
+                },
+                enabled = isPhoneValid && !isSubmitting,
+                modifier = Modifier.testTag("callback_submit_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text("Send Call Request")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) {
+                Text("Cancel")
+            }
+        }
+    )
+}

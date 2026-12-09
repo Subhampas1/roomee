@@ -1,53 +1,102 @@
 package com.example.viewmodel
-import kotlinx.coroutines.channels.awaitClose
 
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.GoogleAuthProvider
-import android.widget.Toast
 import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AuthSessionProvider
+import com.example.data.AuthUserSession
+import com.example.data.CatboxImageUploader
+import com.example.data.ChatMessage
+import com.example.data.FilterState
+import com.example.data.FirebaseAuthSessionProvider
+import com.example.data.ImageUploader
 import com.example.data.ListingRepository
 import com.example.data.PropertyListing
+import com.example.data.RoomeeDataSource
 import com.example.data.UserProfile
-import com.example.data.FilterState
+import com.example.data.VisitRequest
+import com.example.data.mockListings
+import com.example.utils.AndroidNetworkMonitor
+import com.example.utils.DataStoreUserPreferences
 import com.example.utils.LocationUtils
+import com.example.utils.NetworkMonitor
+import com.example.utils.OperationType
+import com.example.utils.ThemePreference
+import com.example.utils.UserPreferencesStore
+import com.example.utils.handleFirestoreError
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 
-class RoomeeViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = ListingRepository()
-    private val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(com.google.firebase.FirebaseApp.getInstance(), "roomee")
+class RoomeeViewModel @JvmOverloads constructor(
+    application: Application,
+    private val repository: RoomeeDataSource = ListingRepository(),
+    private val authProvider: AuthSessionProvider = FirebaseAuthSessionProvider(),
+    private val imageUploader: ImageUploader = CatboxImageUploader(),
+    private val initialLoadingDelayMs: Long = 1200L,
+    private val networkMonitor: NetworkMonitor = AndroidNetworkMonitor(application),
+    private val preferencesStore: UserPreferencesStore = DataStoreUserPreferences(application)
+) : AndroidViewModel(application) {
 
-    private val _currentUserEmail = MutableStateFlow<String?>(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email)
+    companion object {
+        const val DEFAULT_PAGE_SIZE = 6
+    }
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
+    val favoritePropertyIds: StateFlow<Set<String>> = preferencesStore.favoritePropertyIds
+    val themePreference: StateFlow<ThemePreference> = preferencesStore.themePreference
+    val emailNotificationsEnabled: StateFlow<Boolean> = preferencesStore.emailNotificationsEnabled
+    val bookingAlertsEnabled: StateFlow<Boolean> = preferencesStore.bookingAlertsEnabled
+    val preferredLanguage: StateFlow<String> = preferencesStore.preferredLanguage
+
+    private val authListener: (AuthUserSession?) -> Unit = { session ->
+        val nextEmail = session?.email?.trim()?.lowercase()
+        if (_currentUserEmail.value != nextEmail) {
+            _currentUserEmail.value = nextEmail
+        }
+    }
+
+    private val _currentUserEmail = MutableStateFlow(
+        authProvider.currentVerifiedUser()?.email?.trim()?.lowercase()
+    )
     val currentUserEmail: StateFlow<String?> = _currentUserEmail
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserEmail.flatMapLatest { email ->
-        if (email != null) {
-            kotlinx.coroutines.flow.callbackFlow<UserProfile?> {
-                val sub = db.collection("users").document(email).addSnapshotListener { snapshot, _ ->
-                    if (snapshot != null && snapshot.exists()) {
-                        trySend(snapshot.toObject(UserProfile::class.java))
-                    } else {
-                        trySend(null)
-                    }
-                }
-                awaitClose { sub.remove() }
-            }
+        if (!email.isNullOrBlank() && !email.contains("/")) {
+            repository.observeUserProfile(email)
         } else {
             flowOf(null)
         }
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.GET, "users")
+        emit(null)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -57,42 +106,156 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
     private val _userRole = MutableStateFlow<String?>(null)
     val userRole: StateFlow<String?> = _userRole
 
-    private val _isLoading = MutableStateFlow(true)
+    private val _isLoading = MutableStateFlow(initialLoadingDelayMs > 0L)
     val isLoading: StateFlow<Boolean> = _isLoading
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing
 
+    private val _listingsPageLimit = MutableStateFlow(DEFAULT_PAGE_SIZE)
+    val listingsPageLimit: StateFlow<Int> = _listingsPageLimit
+
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore
+
+    private fun showToast(message: String, duration: Int = Toast.LENGTH_SHORT) {
+        try {
+            val ctx = getApplication<Application>()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toast.makeText(ctx, message, duration).show()
+            } else {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(ctx, message, duration).show()
+                }
+            }
+        } catch (_: Exception) {
+            // Safe fallback in headless unit test environments
+        }
+    }
+
+    private fun isCurrentUserAdmin(): Boolean {
+        val email = _currentUserEmail.value?.trim()?.lowercase()
+        return email == "subham@roomee.com" ||
+            currentUserProfile.value?.role.equals("Admin", ignoreCase = true) ||
+            _userRole.value.equals("Admin", ignoreCase = true)
+    }
+
+    fun refreshConnectivity(): Boolean {
+        val online = networkMonitor.checkConnectivityNow()
+        if (!online) {
+            showToast(
+                "No internet connection. Connect to Wi-Fi or mobile data so Roomee works effectively.",
+                Toast.LENGTH_LONG
+            )
+        }
+        return online
+    }
+
+    private fun requireInternet(actionName: String): Boolean {
+        val online = networkMonitor.checkConnectivityNow()
+        if (!online) {
+            showToast(
+                "Internet connection required to $actionName. Please connect to Wi-Fi or mobile data.",
+                Toast.LENGTH_LONG
+            )
+            return false
+        }
+        return true
+    }
+
     fun refreshListings() {
         viewModelScope.launch {
             _isRefreshing.value = true
-            kotlinx.coroutines.delay(1200) // Simulate network delay
-            _isRefreshing.value = false
+            try {
+                if (requireInternet("refresh listings")) {
+                    repository.refreshListings()
+                    _listingsPageLimit.value = DEFAULT_PAGE_SIZE
+                }
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
+    }
+
+    fun loadMoreListings(totalAvailable: Int) {
+        if (_isLoadingMore.value || _listingsPageLimit.value >= totalAvailable) return
+        _isLoadingMore.value = true
+        try {
+            _listingsPageLimit.update { current ->
+                (current + DEFAULT_PAGE_SIZE).coerceAtMost(totalAvailable)
+            }
+        } finally {
+            _isLoadingMore.value = false
+        }
+    }
+
+    fun resetListingsPagination() {
+        _listingsPageLimit.value = DEFAULT_PAGE_SIZE
+    }
+
+    fun toggleFavorite(propertyId: String) {
+        if (propertyId.isBlank()) return
+        viewModelScope.launch {
+            preferencesStore.toggleFavorite(propertyId)
+        }
+    }
+
+    fun setThemePreference(preference: ThemePreference) {
+        viewModelScope.launch {
+            preferencesStore.setThemePreference(preference)
+        }
+    }
+
+    fun setEmailNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setEmailNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setBookingAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setBookingAlertsEnabled(enabled)
+        }
+    }
+
+    fun setPreferredLanguage(language: String) {
+        viewModelScope.launch {
+            preferencesStore.setPreferredLanguage(language)
         }
     }
 
     fun loginWithGoogleToken(idToken: String) {
-        val credential = GoogleAuthProvider.getCredential(idToken, null)
-        FirebaseAuth.getInstance().signInWithCredential(credential)
-            .addOnSuccessListener { result ->
-                _currentUserEmail.value = result.user?.email
+        if (!requireInternet("sign in")) return
+        authProvider.signInWithGoogleToken(
+            idToken = idToken,
+            onSuccess = { session ->
+                _currentUserEmail.value = session.email
+            },
+            onFailure = { e ->
+                showToast("Login failed: ${e.localizedMessage ?: "Unknown error"}")
             }
-            .addOnFailureListener { e ->
-                Toast.makeText(getApplication(), "Login failed: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
+        )
     }
 
-    fun loginWithEmail(email: String, pass: String, context: android.content.Context, onComplete: () -> Unit) {
-        FirebaseAuth.getInstance().signInWithEmailAndPassword(email, pass)
-            .addOnSuccessListener { result ->
-                if (result.user?.isEmailVerified == false && email.trim() != "subham@roomee.com") {
-                    Toast.makeText(context, "Please verify your email before signing in.", Toast.LENGTH_LONG).show()
-                    FirebaseAuth.getInstance().signOut()
+    fun loginWithEmail(email: String, pass: String, context: Context, onComplete: () -> Unit) {
+        if (!requireInternet("sign in")) {
+            onComplete()
+            return
+        }
+        val cleanEmail = email.trim().lowercase()
+        authProvider.signInWithEmail(
+            email = cleanEmail,
+            pass = pass,
+            onSuccess = { session ->
+                if (!session.isEmailVerified && session.email != "subham@roomee.com") {
+                    showToast("Please verify your email before signing in.", Toast.LENGTH_LONG)
+                    authProvider.signOut()
+                    _currentUserEmail.value = null
                     onComplete()
-                    return@addOnSuccessListener
+                    return@signInWithEmail
                 }
-                
-                if (email.trim() == "subham@roomee.com") {
+
+                if (session.email == "subham@roomee.com") {
                     val profile = UserProfile(
                         email = "subham@roomee.com",
                         name = "Subham",
@@ -100,67 +263,138 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
                         role = "Admin",
                         bio = "System Administrator"
                     )
-                    db.collection("users").document(email).set(profile)
-                }
-                _currentUserEmail.value = result.user?.email
-                onComplete()
-            }
-            .addOnFailureListener { e ->
-                Toast.makeText(context, "Login failed: ${e.message}", Toast.LENGTH_SHORT).show()
-                onComplete()
-            }
-    }
-
-    fun registerWithEmail(email: String, pass: String, context: android.content.Context, onComplete: () -> Unit) {
-        FirebaseAuth.getInstance().createUserWithEmailAndPassword(email, pass)
-            .addOnSuccessListener { result ->
-                result.user?.sendEmailVerification()?.addOnCompleteListener {
-                    Toast.makeText(context, "Registration successful! Please check your email to verify your account.", Toast.LENGTH_LONG).show()
-                    
-                    if (email.trim() == "subham@roomee.com") {
-                        val profile = UserProfile(
-                            email = "subham@roomee.com",
-                            name = "Subham",
-                            phone = "",
-                            role = "Admin",
-                            bio = "System Administrator"
-                        )
-                        db.collection("users").document(email).set(profile)
-                        _currentUserEmail.value = result.user?.email
-                    } else {
-                        FirebaseAuth.getInstance().signOut()
-                        _currentUserEmail.value = null
+                    viewModelScope.launch {
+                        try {
+                            repository.saveUserProfile(profile)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            handleFirestoreError(e, OperationType.WRITE, "users/${session.email}")
+                        }
                     }
-                    onComplete()
                 }
-            }
-            .addOnFailureListener { e ->
-                Toast.makeText(context, "Registration failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                _currentUserEmail.value = session.email
+                onComplete()
+            },
+            onFailure = { e ->
+                showToast("Login failed: ${e.localizedMessage ?: "Invalid credentials"}")
                 onComplete()
             }
+        )
     }
 
-    fun saveProfile(profile: UserProfile, context: android.content.Context? = null) {
+    fun registerWithEmail(email: String, pass: String, context: Context, onComplete: () -> Unit) {
+        if (!requireInternet("register an account")) {
+            onComplete()
+            return
+        }
+        val cleanEmail = email.trim().lowercase()
+        authProvider.registerWithEmail(
+            email = cleanEmail,
+            pass = pass,
+            onSuccess = { session, verificationSent, verificationError ->
+                if (verificationSent) {
+                    showToast(
+                        "Registration successful! Please check your email to verify your account.",
+                        Toast.LENGTH_LONG
+                    )
+                } else {
+                    showToast(
+                        "Account created, but verification email failed: ${verificationError ?: ""}",
+                        Toast.LENGTH_LONG
+                    )
+                }
+
+                if (session.email == "subham@roomee.com") {
+                    val profile = UserProfile(
+                        email = "subham@roomee.com",
+                        name = "Subham",
+                        phone = "",
+                        role = "Admin",
+                        bio = "System Administrator"
+                    )
+                    viewModelScope.launch {
+                        try {
+                            repository.saveUserProfile(profile)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            handleFirestoreError(e, OperationType.WRITE, "users/${session.email}")
+                        }
+                    }
+                    _currentUserEmail.value = session.email
+                } else {
+                    authProvider.signOut()
+                    _currentUserEmail.value = null
+                }
+                onComplete()
+            },
+            onFailure = { e ->
+                showToast("Registration failed: ${e.localizedMessage ?: "Unable to register"}")
+                onComplete()
+            }
+        )
+    }
+
+    fun saveProfile(
+        profile: UserProfile,
+        context: Context? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!requireInternet("save your profile")) {
+            onComplete(false)
+            return
+        }
         viewModelScope.launch {
             try {
-                val finalProfile = if (profile.email.trim() == "subham@roomee.com") {
-                    profile.copy(role = "Admin")
-                } else {
-                    profile
+                val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+                val cleanEmail = profile.email.trim().lowercase()
+                if (cleanEmail.isBlank() || cleanEmail.contains("/")) {
+                    showToast("Invalid profile email", Toast.LENGTH_LONG)
+                    onComplete(false)
+                    return@launch
                 }
-                db.collection("users").document(finalProfile.email).set(finalProfile).await()
-                _userRole.value = finalProfile.role
+                if (activeEmail == null || (activeEmail != cleanEmail && !isCurrentUserAdmin())) {
+                    showToast("Unauthorized profile modification", Toast.LENGTH_LONG)
+                    onComplete(false)
+                    return@launch
+                }
+                val safeRole = when {
+                    cleanEmail == "subham@roomee.com" -> "Admin"
+                    isCurrentUserAdmin() && profile.role in listOf("Room Finder", "Room Lister", "Admin") -> profile.role
+                    profile.role in listOf("Room Finder", "Room Lister") -> profile.role
+                    else -> "Room Finder"
+                }
+                val finalProfile = profile.copy(
+                    email = cleanEmail,
+                    name = profile.name.trim().take(120),
+                    phone = profile.phone.trim().take(30),
+                    role = safeRole,
+                    bio = profile.bio.trim().take(500),
+                    gender = profile.gender.trim().take(30),
+                    universityOrWorkplace = profile.universityOrWorkplace.trim().take(150)
+                )
+                repository.saveUserProfile(finalProfile)
+                if (cleanEmail == activeEmail) {
+                    _userRole.value = finalProfile.role
+                }
+                onComplete(true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("RoomeeViewModel", "Failed to save profile", e)
-                context?.let {
-                    Toast.makeText(it, "Failed to save data: ${e.message}", Toast.LENGTH_LONG).show()
-                }
+                handleFirestoreError(e, OperationType.WRITE, "users/${profile.email}")
+                showToast("Failed to save profile: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG)
+                onComplete(false)
             }
         }
     }
-    
+
     fun logout() {
-        FirebaseAuth.getInstance().signOut()
+        try {
+            authProvider.signOut()
+        } catch (e: Exception) {
+            Log.e("RoomeeViewModel", "Sign out error", e)
+        }
         _currentUserEmail.value = null
         _userRole.value = null
     }
@@ -174,12 +408,33 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
     ) { listings, filters ->
         val filtered = listings.filter { listing ->
             val matchesGender = filters.gender == "All" || listing.genderAllowed.equals(filters.gender, ignoreCase = true)
-            val matchesLocality = filters.locality == "All" || listing.locality == filters.locality
+            val matchesLocality = filters.locality == "All" || listing.locality.equals(filters.locality, ignoreCase = true)
             val matchesPrice = listing.rentPerMonth in filters.minPrice.toInt()..filters.maxPrice.toInt()
-            
+
             val matchesAccommodation = when (filters.accommodationType) {
-                "Hostels & PGs" -> listing.roomType.contains("PG", ignoreCase = true) || listing.title.contains("Hostel", ignoreCase = true) || listing.title.contains("PG", ignoreCase = true)
-                "Private Rooms" -> listing.roomType.contains("Room", ignoreCase = true) || listing.roomType.contains("Flat", ignoreCase = true)
+                "Single Bed" -> listing.roomType.equals("Single Bed", ignoreCase = true) ||
+                    listing.roomType.equals("Single Room", ignoreCase = true) ||
+                    listing.roomType.contains("Single", ignoreCase = true)
+                "Double Bed" -> listing.roomType.equals("Double Bed", ignoreCase = true) ||
+                    listing.roomType.equals("Shared Room", ignoreCase = true) ||
+                    listing.roomType.equals("PG", ignoreCase = true) ||
+                    listing.roomType.contains("Double", ignoreCase = true) ||
+                    listing.roomType.contains("Shared", ignoreCase = true)
+                "1BHK" -> listing.roomType.equals("1BHK", ignoreCase = true) ||
+                    listing.roomType.equals("Private Flat", ignoreCase = true) ||
+                    listing.roomType.contains("1 BHK", ignoreCase = true)
+                "2BHK" -> listing.roomType.equals("2BHK", ignoreCase = true) ||
+                    listing.roomType.contains("2 BHK", ignoreCase = true) ||
+                    listing.title.contains("2BHK", ignoreCase = true)
+                "Hostels & PGs" -> listing.roomType.contains("PG", ignoreCase = true) ||
+                    listing.roomType.contains("Shared", ignoreCase = true) ||
+                    listing.roomType.contains("Double", ignoreCase = true) ||
+                    listing.title.contains("Hostel", ignoreCase = true) ||
+                    listing.title.contains("PG", ignoreCase = true)
+                "Private Rooms" -> listing.roomType.contains("Room", ignoreCase = true) ||
+                    listing.roomType.contains("Flat", ignoreCase = true) ||
+                    listing.roomType.contains("Single Bed", ignoreCase = true) ||
+                    listing.roomType.contains("BHK", ignoreCase = true)
                 else -> true
             }
 
@@ -188,9 +443,14 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
                     "St. Columba's College" -> Pair(23.9985, 85.3582)
                     "VBU" -> Pair(24.0110, 85.3620)
                     "Annada College" -> Pair(23.9900, 85.3595)
-                    else -> Pair(23.9935, 85.3585) // Center of Hazaribagh
+                    else -> Pair(23.9935, 85.3585)
                 }
-                val dist = LocationUtils.calculateDistance(landmarkCoords.first, landmarkCoords.second, listing.lat, listing.lng)
+                val dist = LocationUtils.calculateDistance(
+                    landmarkCoords.first,
+                    landmarkCoords.second,
+                    listing.lat,
+                    listing.lng
+                )
                 dist <= filters.maxDistanceKm
             } else {
                 true
@@ -198,12 +458,16 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
 
             matchesGender && matchesLocality && matchesPrice && matchesAccommodation && matchesLandmark
         }
-        
+
         when (filters.sortOrder) {
             "Price: Low to High" -> filtered.sortedBy { it.rentPerMonth }
             "Price: High to Low" -> filtered.sortedByDescending { it.rentPerMonth }
             else -> filtered
         }
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.LIST, "listings")
+        emit(emptyList())
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -211,287 +475,793 @@ class RoomeeViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
-        // Keep userRole in sync with profile
+        try {
+            authProvider.addAuthStateListener(authListener)
+        } catch (_: Exception) {
+        }
+
         viewModelScope.launch {
             currentUserProfile.collect { profile ->
-                if (profile != null) {
-                    _userRole.value = profile.role
-                }
+                _userRole.value = profile?.role
             }
         }
 
-        // Show skeleton effect for a moment
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(1200)
-            _isLoading.value = false
+        if (initialLoadingDelayMs > 0L) {
+            viewModelScope.launch {
+                repository.allListings.collect { list ->
+                    if (list.isNotEmpty()) {
+                        _isLoading.value = false
+                    }
+                }
+            }
+            viewModelScope.launch {
+                delay(initialLoadingDelayMs)
+                _isLoading.value = false
+            }
         }
+    }
+
+    override fun onCleared() {
+        try {
+            authProvider.removeAuthStateListener(authListener)
+        } catch (_: Exception) {
+        }
+        try {
+            networkMonitor.stop()
+        } catch (_: Exception) {
+        }
+        super.onCleared()
     }
 
     fun updateFilter(update: (FilterState) -> FilterState) {
         _filterState.update(update)
+        _listingsPageLimit.value = DEFAULT_PAGE_SIZE
     }
 
     fun clearFilters() {
         _filterState.value = FilterState()
+        _listingsPageLimit.value = DEFAULT_PAGE_SIZE
     }
 
-    fun addListing(listing: PropertyListing, uris: List<android.net.Uri>, context: android.content.Context, onComplete: () -> Unit) {
-        viewModelScope.launch {
-            if (uris.isEmpty()) {
-                repository.insertListing(listing)
-                onComplete()
-                return@launch
+    private fun readCompressedImageBytes(context: Context, uri: Uri): ByteArray? {
+        return try {
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOptions)
             }
-            val uploadedUrls = mutableListOf<String>()
-            var uploadFailed = false
-            
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-                    .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
-                
-                for (uri in uris) {
-                    try {
-                        val inputStream = context.contentResolver.openInputStream(uri)
-                        val bytes = inputStream?.readBytes()
-                        inputStream?.close()
-                        
-                        if (bytes != null) {
-                            val requestBody = okhttp3.MultipartBody.Builder()
-                                .setType(okhttp3.MultipartBody.FORM)
-                                .addFormDataPart("reqtype", "fileupload")
-                                .addFormDataPart(
-                                    "fileToUpload", 
-                                    "image_${java.util.UUID.randomUUID()}.jpg", 
-                                    okhttp3.RequestBody.create(null, bytes)
-                                )
-                                .build()
-                                
-                            val request = okhttp3.Request.Builder()
-                                .url("https://catbox.moe/user/api.php")
-                                .post(requestBody)
-                                .build()
-                                
-                            val response = client.newCall(request).execute()
-                            if (response.isSuccessful) {
-                                val url = response.body?.string()
-                                if (url != null && url.startsWith("http")) {
-                                    uploadedUrls.add(url.trim())
-                                } else {
-                                    uploadFailed = true
-                                }
-                            } else {
-                                uploadFailed = true
-                            }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("Upload", "Failed to upload image", e)
-                        uploadFailed = true
-                    }
+            val maxDim = 1600
+            var sampleSize = 1
+            val width = boundsOptions.outWidth
+            val height = boundsOptions.outHeight
+            if (width > maxDim || height > maxDim) {
+                val halfW = width / 2
+                val halfH = height / 2
+                while ((halfW / sampleSize) >= maxDim && (halfH / sampleSize) >= maxDim) {
+                    sampleSize *= 2
                 }
             }
-            
-            if (uploadFailed) {
-                android.widget.Toast.makeText(context, "Some images failed to upload, continuing with successful ones.", android.widget.Toast.LENGTH_LONG).show()
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
             }
-            val updatedListing = listing.copy(
-                imageUrl = uploadedUrls.firstOrNull() ?: "",
-                imageUrls = uploadedUrls.joinToString(",")
-            )
-            repository.insertListing(updatedListing)
-            onComplete()
+            if (bitmap != null) {
+                val out = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                bitmap.recycle()
+                out.toByteArray()
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+        } catch (e: OutOfMemoryError) {
+            Log.e("Upload", "OOM reading image", e)
+            null
+        } catch (e: Exception) {
+            Log.e("Upload", "Error reading image", e)
+            null
         }
     }
 
-    val visitRequests: StateFlow<List<com.example.data.VisitRequest>> = combine(
-        repository.allVisitRequests,
-        _currentUserEmail,
-        currentUserProfile,
-        repository.allListings
-    ) { requests, email, profile, listings ->
-        if (email == null) return@combine emptyList()
-        val role = profile?.role ?: "Room Finder"
-        if (role == "Admin") {
-            requests
-        } else if (role == "Room Lister") {
-            val ownedPropertyIds = listings.filter { it.ownerEmail == email }.map { it.id }
-            requests.filter { it.requesterEmail == email || it.propertyId in ownedPropertyIds }
-        } else {
-            requests.filter { it.requesterEmail == email }
+    fun addListing(
+        listing: PropertyListing,
+        uris: List<Uri>,
+        context: Context,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (!requireInternet("publish a listing")) {
+            onComplete(false)
+            return
         }
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        if (activeEmail.isNullOrBlank()) {
+            showToast("Please sign in to publish a listing", Toast.LENGTH_LONG)
+            onComplete(false)
+            return
+        }
+        if (listing.title.isBlank() || listing.locality.isBlank() || listing.rentPerMonth <= 0) {
+            showToast("Please enter a valid title, locality, and monthly rent", Toast.LENGTH_LONG)
+            onComplete(false)
+            return
+        }
+
+        val appContext = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            var completedSuccessfully = false
+            try {
+                val sanitizedListing = listing.copy(
+                    title = listing.title.trim().take(150),
+                    description = listing.description.trim().take(2000),
+                    locality = listing.locality.trim().take(120),
+                    rentPerMonth = listing.rentPerMonth.coerceAtLeast(0),
+                    deposit = listing.deposit.coerceAtLeast(0),
+                    roomsAvailable = listing.roomsAvailable.coerceAtLeast(1),
+                    ownerName = listing.ownerName.trim().take(120),
+                    ownerPhone = listing.ownerPhone.trim().take(30),
+                    ownerEmail = activeEmail,
+                    isVerified = if (isCurrentUserAdmin()) listing.isVerified else false
+                )
+
+                if (uris.isEmpty()) {
+                    repository.insertListing(sanitizedListing)
+                    completedSuccessfully = true
+                    return@launch
+                }
+
+                val uploadedUrls = mutableListOf<String>()
+                var uploadFailed = false
+
+                withContext(Dispatchers.IO) {
+                    for (uri in uris) {
+                        val bytes = readCompressedImageBytes(appContext, uri)
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val result = imageUploader.uploadJpeg(bytes, "image_${UUID.randomUUID()}.jpg")
+                            result.onSuccess { url ->
+                                uploadedUrls.add(url)
+                            }.onFailure { err ->
+                                Log.e("Upload", "Failed to upload image", err)
+                                uploadFailed = true
+                            }
+                        } else {
+                            uploadFailed = true
+                        }
+                    }
+                }
+
+                if (uploadFailed) {
+                    showToast("Some images failed to upload, continuing with successful ones.", Toast.LENGTH_LONG)
+                }
+
+                val updatedListing = sanitizedListing.copy(
+                    imageUrl = uploadedUrls.firstOrNull() ?: sanitizedListing.imageUrl,
+                    imageUrls = if (uploadedUrls.isNotEmpty()) uploadedUrls.joinToString(",") else sanitizedListing.imageUrls
+                )
+                repository.insertListing(updatedListing)
+                completedSuccessfully = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, "listings")
+                showToast("Failed to publish listing: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG)
+            } finally {
+                onComplete(completedSuccessfully)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val visitRequests: StateFlow<List<VisitRequest>> = combine(
+        _currentUserEmail,
+        currentUserProfile
+    ) { email, profile ->
+        email to profile?.role
+    }.flatMapLatest { (email, role) ->
+        if (email.isNullOrBlank()) {
+            flowOf(emptyList())
+        } else {
+            when (role) {
+                "Admin" -> repository.allVisitRequests
+                "Room Lister" -> combine(
+                    repository.getVisitRequestsByRequester(email),
+                    repository.getVisitRequestsByOwner(email)
+                ) { byRequester, byOwner ->
+                    (byRequester + byOwner).distinctBy {
+                        it.id.ifBlank { "${it.propertyId}_${it.requesterEmail}_${it.date}_${it.bookingType}" }
+                    }
+                }
+                else -> repository.getVisitRequestsByRequester(email)
+            }
+        }
+    }.map { list ->
+        list.sortedWith(
+            compareByDescending<VisitRequest> { it.createdAt }
+                .thenBy { if (it.status == "Pending") 0 else 1 }
+        )
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.LIST, "visit_requests")
+        emit(emptyList())
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
 
-    fun submitVisitRequest(propertyId: String, propertyTitle: String, date: String, timeSlot: String) {
-        val email = _currentUserEmail.value ?: return
-        val name = currentUserProfile.value?.name ?: "Unknown"
+    val pendingBookingsCount: StateFlow<Int> = visitRequests
+        .combine(_currentUserEmail) { list, email ->
+            if (email.isNullOrBlank()) 0 else list.count { it.status.equals("Pending", ignoreCase = true) }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    private fun generateBookingCode(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val suffix = (1..5).map { chars.random() }.joinToString("")
+        return "RM-$suffix"
+    }
+
+    fun submitVisitRequest(
+        propertyId: String,
+        propertyTitle: String,
+        date: String,
+        timeSlot: String = "",
+        ownerEmail: String = "",
+        bookingType: String = "Schedule Visit",
+        roomsRequested: Int = 1,
+        stayDurationMonths: Int = 6,
+        notes: String = "",
+        contactPhone: String = "",
+        onResult: (Boolean, VisitRequest?) -> Unit = { _, _ -> }
+    ) {
+        if (!requireInternet("submit a booking request")) {
+            onResult(false, null)
+            return
+        }
+        val session = authProvider.currentVerifiedUser()
+        val email = (session?.email ?: _currentUserEmail.value)?.trim()?.lowercase()
+        if (email.isNullOrBlank()) {
+            showToast("Please sign in to submit a request")
+            onResult(false, null)
+            return
+        }
+        if (propertyId.isBlank()) {
+            showToast("Invalid property selected")
+            onResult(false, null)
+            return
+        }
+
+        val listing = allListingsRaw.value.find { it.id == propertyId }
+        val normalizedType = when (bookingType.trim()) {
+            "Book Room" -> "Book Room"
+            "Callback Request" -> "Callback Request"
+            else -> "Schedule Visit"
+        }
+        val safeRooms = roomsRequested.coerceIn(1, 20)
+
+        if (normalizedType == "Book Room" && listing != null && listing.roomsAvailable < safeRooms) {
+            val availMsg = if (listing.roomsAvailable <= 0) {
+                "No rooms currently available for instant booking. Try scheduling a visit!"
+            } else {
+                "Only ${listing.roomsAvailable} room(s) available."
+            }
+            showToast(availMsg, Toast.LENGTH_LONG)
+            onResult(false, null)
+            return
+        }
+
+        val profile = currentUserProfile.value
+        val safeDate = date.trim().take(60)
+        if (safeDate.isBlank()) {
+            showToast("Please select a date")
+            onResult(false, null)
+            return
+        }
+
+        val duplicateExists = visitRequests.value.any {
+            it.propertyId == propertyId &&
+                it.requesterEmail.equals(email, ignoreCase = true) &&
+                it.bookingType == normalizedType &&
+                it.date == safeDate &&
+                (it.status == "Pending" || it.status == "Accepted")
+        }
+        if (duplicateExists) {
+            val dupLabel = if (normalizedType == "Callback Request") "callback request" else "$normalizedType request"
+            showToast("You already have an active $dupLabel for this date.", Toast.LENGTH_LONG)
+            onResult(false, null)
+            return
+        }
+
+        val safeTitle = propertyTitle.trim().ifBlank { listing?.title ?: "Property Visit" }.take(150)
+        val safeTimeSlot = timeSlot.trim().take(60)
+        val name = (profile?.name?.trim()?.ifBlank { email } ?: email).take(120)
+        val phone = contactPhone.trim().ifBlank { profile?.phone?.trim() ?: "" }.take(30)
+        val resolvedOwnerEmail = ownerEmail.ifBlank { listing?.ownerEmail ?: "" }.trim().lowercase().take(254)
+        val uid = session?.uid ?: ""
+        val now = System.currentTimeMillis()
+        val bookingCode = generateBookingCode()
+
+        val request = VisitRequest(
+            propertyId = propertyId.trim().take(128),
+            propertyTitle = safeTitle,
+            locality = (listing?.locality ?: "").trim().take(120),
+            propertyImageUrl = (listing?.imageUrl ?: "").trim().take(1000),
+            bookingType = normalizedType,
+            date = safeDate,
+            timeSlot = safeTimeSlot,
+            roomsRequested = safeRooms,
+            stayDurationMonths = stayDurationMonths.coerceIn(1, 36),
+            monthlyRent = (listing?.rentPerMonth ?: 0).coerceAtLeast(0),
+            securityDeposit = (listing?.deposit ?: 0).coerceAtLeast(0),
+            notes = notes.trim().take(500),
+            hostResponseNote = "",
+            bookingCode = bookingCode,
+            createdAt = now,
+            updatedAt = now,
+            status = "Pending",
+            requesterEmail = email,
+            requesterName = name,
+            requesterPhone = phone,
+            requesterUid = uid,
+            ownerEmail = resolvedOwnerEmail
+        )
+
         viewModelScope.launch {
-            repository.insertVisitRequest(
-                com.example.data.VisitRequest(
-                    propertyId = propertyId,
-                    propertyTitle = propertyTitle,
-                    date = date,
-                    timeSlot = timeSlot,
-                    status = "Pending",
-                    requesterEmail = email,
-                    requesterName = name
-                )
-            )
+            try {
+                repository.insertVisitRequest(request)
+                onResult(true, request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Backward compatibility: if live Firestore rules haven't added 'Callback Request' yet,
+                // store cleanly as 'Schedule Visit' with [Callback Request] marker so the host still gets the phone & callback UI.
+                if (e is FirebaseFirestoreException &&
+                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                    normalizedType == "Callback Request"
+                ) {
+                    try {
+                        val compatNote = buildString {
+                            append("[Callback Request")
+                            if (safeTimeSlot.isNotBlank()) append(" • ").append(safeTimeSlot)
+                            append("]")
+                            val trimmedNote = notes.trim()
+                            if (trimmedNote.isNotBlank()) append(" ").append(trimmedNote)
+                        }.take(500)
+                        val compatRequest = request.copy(
+                            bookingType = "Schedule Visit",
+                            notes = compatNote
+                        )
+                        repository.insertVisitRequest(compatRequest)
+                        onResult(true, compatRequest)
+                        return@launch
+                    } catch (compatErr: Exception) {
+                        handleFirestoreError(compatErr, OperationType.CREATE, "visit_requests")
+                    }
+                }
+                handleFirestoreError(e, OperationType.CREATE, "visit_requests")
+                val msg = if (e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    "Permission denied by Firestore rules. Please update visit_requests rules in Firebase Console."
+                } else {
+                    "Failed to send request: ${e.localizedMessage ?: "Unknown error"}"
+                }
+                showToast(msg, Toast.LENGTH_LONG)
+                onResult(false, null)
+            }
         }
     }
 
-    fun getChatMessages(propertyId: String, finderEmail: String): Flow<List<com.example.data.ChatMessage>> {
-        return repository.getMessagesForChat(propertyId, finderEmail)
-    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getChatMessages(propertyId: String, finderEmail: String): Flow<List<ChatMessage>> {
+        val cleanFinder = finderEmail.trim().lowercase()
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        if (activeEmail.isNullOrBlank() || propertyId.isBlank() || cleanFinder.isBlank()) {
+            return flowOf(emptyList())
+        }
 
-    fun sendMessage(propertyId: String, finderEmail: String, text: String) {
-        val sender = _currentUserEmail.value ?: return
-        viewModelScope.launch {
-            repository.insertMessage(
-                com.example.data.ChatMessage(
-                    propertyId = propertyId,
-                    finderEmail = finderEmail,
-                    senderEmail = sender,
-                    text = text,
-                    timestamp = System.currentTimeMillis()
-                )
-            )
+        if (isCurrentUserAdmin() || activeEmail == cleanFinder) {
+            return repository.getMessagesForChat(propertyId, cleanFinder)
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    handleFirestoreError(e, OperationType.LIST, "messages")
+                    emit(emptyList())
+                }
+        }
+
+        return combine(repository.allListings, visitRequests) { list, requests ->
+            val listingMatch = list.find { it.id == propertyId }?.ownerEmail?.trim()?.lowercase() == activeEmail
+            val requestMatch = requests.any {
+                it.propertyId == propertyId &&
+                    it.requesterEmail.equals(cleanFinder, ignoreCase = true) &&
+                    it.ownerEmail.trim().lowercase() == activeEmail
+            }
+            listingMatch || requestMatch
+        }.flatMapLatest { isOwner ->
+            if (isOwner) {
+                repository.getMessagesForChat(propertyId, cleanFinder)
+            } else {
+                flowOf(emptyList())
+            }
+        }.catch { e ->
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.LIST, "messages")
+            emit(emptyList())
         }
     }
 
-    val allListingsRaw: StateFlow<List<PropertyListing>> = repository.allListings.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    fun sendMessage(
+        propertyId: String,
+        finderEmail: String,
+        text: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!requireInternet("send a message")) {
+            onComplete(false)
+            return
+        }
+        val session = authProvider.currentVerifiedUser()
+        val sender = (session?.email ?: _currentUserEmail.value)?.trim()?.lowercase()
+        val cleanFinder = finderEmail.trim().lowercase()
+        val trimmed = text.trim().take(2000)
+        if (sender.isNullOrBlank() || propertyId.isBlank() || cleanFinder.isBlank() || trimmed.isEmpty()) {
+            onComplete(false)
+            return
+        }
 
-    val allUsers: StateFlow<List<UserProfile>> = repository.allUsers.stateIn(
+        viewModelScope.launch {
+            try {
+                val cachedListing = allListingsRaw.value.find { it.id == propertyId }
+                    ?: repository.getListingById(propertyId)
+                val fallbackOwner = visitRequests.value.find {
+                    it.propertyId == propertyId && it.requesterEmail.equals(cleanFinder, ignoreCase = true)
+                }?.ownerEmail
+                val resolvedOwnerEmail = (cachedListing?.ownerEmail?.takeIf { it.isNotBlank() } ?: fallbackOwner ?: "")
+                    .trim()
+                    .lowercase()
+                val canSend = isCurrentUserAdmin() || sender == cleanFinder ||
+                    (resolvedOwnerEmail.isNotBlank() && sender == resolvedOwnerEmail)
+                if (!canSend) {
+                    showToast("Unauthorized message participant")
+                    onComplete(false)
+                    return@launch
+                }
+
+                repository.insertMessage(
+                    ChatMessage(
+                        propertyId = propertyId.trim().take(128),
+                        finderEmail = cleanFinder,
+                        senderEmail = sender,
+                        ownerEmail = resolvedOwnerEmail,
+                        text = trimmed,
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+                onComplete(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, "messages")
+                showToast("Failed to send message: ${e.localizedMessage ?: "Unknown error"}")
+                onComplete(false)
+            }
+        }
+    }
+
+    val allListingsRaw: StateFlow<List<PropertyListing>> = repository.allListings
+        .catch { e ->
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.LIST, "listings")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allUsers: StateFlow<List<UserProfile>> = currentUserProfile.flatMapLatest { profile ->
+        if (profile?.role == "Admin") {
+            repository.allUsers
+        } else {
+            flowOf(emptyList())
+        }
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.LIST, "users")
+        emit(emptyList())
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
 
     fun deleteListing(id: String, onComplete: () -> Unit = {}) {
+        if (!requireInternet("delete this listing")) return
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        val listing = allListingsRaw.value.find { it.id == id }
+        val isOwner = listing != null && listing.ownerEmail.equals(activeEmail, ignoreCase = true)
+        if (!isCurrentUserAdmin() && !isOwner) {
+            showToast("Unauthorized: only the host or admin can delete this listing")
+            return
+        }
         viewModelScope.launch {
             try {
                 repository.deleteListing(id)
-                Toast.makeText(getApplication(), "Property removed successfully", Toast.LENGTH_SHORT).show()
+                showToast("Property removed successfully")
                 onComplete()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to delete: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.DELETE, "listings/$id")
+                showToast("Failed to delete: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun togglePropertyVerification(id: String, isVerified: Boolean) {
+        if (!requireInternet("update verification")) return
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            return
+        }
         viewModelScope.launch {
             try {
                 repository.togglePropertyVerification(id, isVerified)
                 val msg = if (isVerified) "Property verified!" else "Property marked unverified"
-                Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+                showToast(msg)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to update status: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.UPDATE, "listings/$id")
+                showToast("Failed to update status: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun updateListing(listing: PropertyListing, onComplete: () -> Unit = {}) {
+        if (!requireInternet("update this listing")) return
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        val existing = allListingsRaw.value.find { it.id == listing.id }
+        val isOwner = existing != null && existing.ownerEmail.equals(activeEmail, ignoreCase = true)
+        if (!isCurrentUserAdmin() && !isOwner) {
+            showToast("Unauthorized: only the host or admin can edit this listing")
+            return
+        }
         viewModelScope.launch {
             try {
-                repository.insertListing(listing)
-                Toast.makeText(getApplication(), "Property updated successfully", Toast.LENGTH_SHORT).show()
+                val safeListing = if (isCurrentUserAdmin()) {
+                    listing
+                } else {
+                    listing.copy(
+                        ownerEmail = existing?.ownerEmail ?: listing.ownerEmail,
+                        isVerified = existing?.isVerified ?: false
+                    )
+                }
+                repository.insertListing(safeListing)
+                showToast("Property updated successfully")
                 onComplete()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to update property: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.UPDATE, "listings/${listing.id}")
+                showToast("Failed to update property: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun updateUserRole(email: String, newRole: String) {
+        if (!requireInternet("update user role")) return
+        val cleanEmail = email.trim().lowercase()
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        val allowedRoles = listOf("Room Finder", "Room Lister", "Admin")
+        if (newRole !in allowedRoles) {
+            showToast("Invalid role")
+            return
+        }
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            return
+        }
         viewModelScope.launch {
             try {
-                repository.updateUserRole(email, newRole)
-                if (email == _currentUserEmail.value) {
+                repository.updateUserRole(cleanEmail, newRole)
+                if (cleanEmail == activeEmail) {
                     _userRole.value = newRole
                 }
-                Toast.makeText(getApplication(), "User role changed to $newRole", Toast.LENGTH_SHORT).show()
+                showToast("User role changed to $newRole")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to update role: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.UPDATE, "users/$cleanEmail")
+                showToast("Failed to update role: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun updateRole(newRole: String) {
-        val currentEmail = _currentUserEmail.value
+        val currentEmail = _currentUserEmail.value?.trim()?.lowercase()
+        val allowedRoles = listOf("Room Finder", "Room Lister", "Admin")
+        if (newRole !in allowedRoles || (newRole == "Admin" && !isCurrentUserAdmin())) {
+            showToast("Unauthorized role selection")
+            return
+        }
         _userRole.value = newRole
         if (!currentEmail.isNullOrEmpty()) {
-            updateUserRole(currentEmail, newRole)
+            viewModelScope.launch {
+                try {
+                    repository.updateUserRole(currentEmail, newRole)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.UPDATE, "users/$currentEmail")
+                }
+            }
         }
     }
 
     fun updateUserProfile(profile: UserProfile, onComplete: () -> Unit = {}) {
+        if (!requireInternet("update profile")) return
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        val cleanEmail = profile.email.trim().lowercase()
+        if (cleanEmail.isBlank() || cleanEmail.contains("/")) {
+            showToast("Invalid user email")
+            return
+        }
+        if (activeEmail.isNullOrBlank() || (!isCurrentUserAdmin() && activeEmail != cleanEmail)) {
+            showToast("Unauthorized profile update")
+            return
+        }
         viewModelScope.launch {
             try {
-                val finalProfile = if (profile.email.trim() == "subham@roomee.com") {
-                    profile.copy(role = "Admin")
-                } else {
-                    profile
+                val safeRole = when {
+                    cleanEmail == "subham@roomee.com" -> "Admin"
+                    isCurrentUserAdmin() && profile.role in listOf("Room Finder", "Room Lister", "Admin") -> profile.role
+                    profile.role in listOf("Room Finder", "Room Lister") -> profile.role
+                    else -> "Room Finder"
                 }
+                val finalProfile = profile.copy(
+                    email = cleanEmail,
+                    name = profile.name.trim().take(120),
+                    phone = profile.phone.trim().take(30),
+                    role = safeRole,
+                    bio = profile.bio.trim().take(500),
+                    gender = profile.gender.trim().take(30),
+                    universityOrWorkplace = profile.universityOrWorkplace.trim().take(150)
+                )
                 repository.updateUserProfile(finalProfile)
-                if (finalProfile.email == _currentUserEmail.value) {
+                if (finalProfile.email == activeEmail) {
                     _userRole.value = finalProfile.role
                 }
-                Toast.makeText(getApplication(), "Profile updated", Toast.LENGTH_SHORT).show()
+                showToast("Profile updated")
                 onComplete()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.UPDATE, "users/$cleanEmail")
+                showToast("Failed: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun deleteUser(email: String) {
+        if (!requireInternet("delete user")) return
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            return
+        }
+        val cleanEmail = email.trim().lowercase()
         viewModelScope.launch {
             try {
-                repository.deleteUser(email)
-                Toast.makeText(getApplication(), "User account deleted", Toast.LENGTH_SHORT).show()
+                repository.deleteUser(cleanEmail)
+                showToast("User account deleted")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to delete user: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.DELETE, "users/$cleanEmail")
+                showToast("Failed to delete user: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun deleteVisitRequest(id: String) {
+        if (!requireInternet("delete booking request")) return
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            return
+        }
         viewModelScope.launch {
             try {
                 repository.deleteVisitRequest(id)
-                Toast.makeText(getApplication(), "Booking request removed", Toast.LENGTH_SHORT).show()
+                showToast("Booking request removed")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Failed to delete request: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.DELETE, "visit_requests/$id")
+                showToast("Failed to delete request: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
     fun seedDefaultListings() {
+        if (!requireInternet("seed default listings")) return
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            return
+        }
         viewModelScope.launch {
             try {
-                com.example.data.mockListings.forEach { listing ->
+                mockListings.forEach { listing ->
                     repository.insertListing(listing)
                 }
-                Toast.makeText(getApplication(), "Default properties seeded to Firestore!", Toast.LENGTH_SHORT).show()
+                showToast("Default properties seeded to Firestore!")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(getApplication(), "Seeding failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                handleFirestoreError(e, OperationType.CREATE, "listings")
+                showToast("Seeding failed: ${e.localizedMessage ?: "Unknown error"}")
             }
         }
     }
 
-    fun updateVisitStatus(id: String, status: String) {
+    fun updateVisitStatus(id: String, status: String, hostResponseNote: String? = null) {
+        if (!requireInternet("update booking status")) return
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
+        if (activeEmail.isNullOrBlank()) {
+            showToast("Please sign in to update booking status")
+            return
+        }
+        val existingRequest = visitRequests.value.find { it.id == id }
+        val listing = existingRequest?.let { req -> allListingsRaw.value.find { it.id == req.propertyId } }
+        val isRequester = existingRequest?.requesterEmail?.equals(activeEmail, ignoreCase = true) == true
+        val isOwner = existingRequest?.ownerEmail?.equals(activeEmail, ignoreCase = true) == true ||
+            listing?.ownerEmail?.equals(activeEmail, ignoreCase = true) == true
+
+        val isAuthorized = when {
+            isCurrentUserAdmin() -> true
+            status == "Cancelled" -> isRequester
+            status in listOf("Accepted", "Rejected", "Pending") -> isOwner
+            else -> false
+        }
+        if (!isAuthorized) {
+            showToast("Unauthorized booking action")
+            return
+        }
+
         viewModelScope.launch {
-            repository.updateVisitRequestStatus(id, status)
+            try {
+                repository.updateVisitRequestStatus(id, status, hostResponseNote)
+
+                if (
+                    status == "Accepted" &&
+                    existingRequest != null &&
+                    existingRequest.status != "Accepted" &&
+                    existingRequest.bookingType == "Book Room" &&
+                    existingRequest.propertyId.isNotBlank()
+                ) {
+                    try {
+                        val targetListing = listing ?: repository.getListingById(existingRequest.propertyId)
+                        if (targetListing != null && targetListing.roomsAvailable > 0) {
+                            val updatedCount = (targetListing.roomsAvailable - existingRequest.roomsRequested).coerceAtLeast(0)
+                            repository.updateListingRoomsAvailable(targetListing.id, updatedCount)
+                        }
+                    } catch (e: Exception) {
+                        Log.w("RoomeeViewModel", "Room availability sync skipped: ${e.message}")
+                    }
+                }
+                val feedback = when (status) {
+                    "Accepted" -> "Booking confirmed!"
+                    "Rejected" -> "Request declined"
+                    "Cancelled" -> "Booking cancelled"
+                    else -> "Status updated"
+                }
+                showToast(feedback)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.UPDATE, "visit_requests/$id")
+                showToast("Failed to update booking: ${e.localizedMessage ?: "Unknown error"}")
+            }
         }
     }
 }

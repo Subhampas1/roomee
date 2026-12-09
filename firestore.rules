@@ -1,0 +1,197 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && 'email' in request.auth.token && request.auth.token.email != null;
+    }
+
+    function authEmail() {
+      return request.auth.token.email;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        authEmail() == 'subham@roomee.com'
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (authEmail() == 'subham@roomee.com') ||
+        (
+          exists(/databases/$(database)/documents/users/$(authEmail())) &&
+          get(/databases/$(database)/documents/users/$(authEmail())).data.get('role', '') == 'Admin'
+        )
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+             data.name is string && data.name.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.role is string && data.role in ['Room Finder', 'Room Lister', 'Admin'] &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
+             (!('gender' in data) || (data.gender is string && data.gender.size() <= 30)) &&
+             (!('universityOrWorkplace' in data) || (data.universityOrWorkplace is string && data.universityOrWorkplace.size() <= 150));
+    }
+
+    function isValidListing(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+             data.locality is string && data.locality.size() > 0 && data.locality.size() <= 120 &&
+             data.rentPerMonth is int && data.rentPerMonth >= 0 &&
+             data.deposit is int && data.deposit >= 0 &&
+             data.roomsAvailable is int && data.roomsAvailable >= 0 &&
+             data.ownerEmail is string && data.ownerEmail.size() <= 254 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('roomType' in data) || (data.roomType is string && data.roomType.size() <= 60)) &&
+             (!('genderAllowed' in data) || (data.genderAllowed is string && data.genderAllowed.size() <= 40)) &&
+             (!('amenities' in data) || (data.amenities is string && data.amenities.size() <= 1000)) &&
+             (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120)) &&
+             (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 30)) &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+             (!('imageUrls' in data) || (data.imageUrls is string && data.imageUrls.size() <= 5000)) &&
+             (!('isVerified' in data) || data.isVerified is bool);
+    }
+
+    function isValidVisitRequest(data) {
+      return data.propertyId is string && data.propertyId.size() > 0 && data.propertyId.size() <= 128 &&
+             data.propertyTitle is string && data.propertyTitle.size() > 0 && data.propertyTitle.size() <= 150 &&
+             data.date is string && data.date.size() > 0 && data.date.size() <= 60 &&
+             data.status is string && data.status in ['Pending', 'Accepted', 'Rejected', 'Cancelled'] &&
+             data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 254 &&
+             (!('timeSlot' in data) || (data.timeSlot is string && data.timeSlot.size() <= 60)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 120)) &&
+             (!('propertyImageUrl' in data) || (data.propertyImageUrl is string && data.propertyImageUrl.size() <= 1000)) &&
+             (!('bookingType' in data) || (data.bookingType is string && data.bookingType in ['Schedule Visit', 'Book Room', 'Callback Request'])) &&
+             (!('roomsRequested' in data) || (data.roomsRequested is int && data.roomsRequested >= 1 && data.roomsRequested <= 50)) &&
+             (!('stayDurationMonths' in data) || (data.stayDurationMonths is int && data.stayDurationMonths >= 1 && data.stayDurationMonths <= 60)) &&
+             (!('monthlyRent' in data) || (data.monthlyRent is int && data.monthlyRent >= 0)) &&
+             (!('securityDeposit' in data) || (data.securityDeposit is int && data.securityDeposit >= 0)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('hostResponseNote' in data) || (data.hostResponseNote is string && data.hostResponseNote.size() <= 400)) &&
+             (!('bookingCode' in data) || (data.bookingCode is string && data.bookingCode.size() <= 24)) &&
+             (!('createdAt' in data) || (data.createdAt is int && data.createdAt >= 0)) &&
+             (!('updatedAt' in data) || (data.updatedAt is int && data.updatedAt >= 0)) &&
+             (!('requesterName' in data) || (data.requesterName is string && data.requesterName.size() <= 120)) &&
+             (!('requesterPhone' in data) || (data.requesterPhone is string && data.requesterPhone.size() <= 30)) &&
+             (!('requesterUid' in data) || (data.requesterUid is string && data.requesterUid.size() <= 128)) &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 254));
+    }
+
+    function isValidChatMessage(data) {
+      return data.propertyId is string && data.propertyId.size() > 0 && data.propertyId.size() <= 128 &&
+             data.finderEmail is string && data.finderEmail.size() >= 3 && data.finderEmail.size() <= 254 &&
+             data.senderEmail is string && data.senderEmail.size() >= 3 && data.senderEmail.size() <= 254 &&
+             data.text is string && data.text.size() > 0 && data.text.size() <= 2000 &&
+             data.timestamp is int && data.timestamp > 0 &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 254));
+    }
+
+    match /users/{userEmail} {
+      allow get: if isSignedIn() && (authEmail() == userEmail || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        authEmail() == userEmail &&
+        isValidUserProfile(incoming()) &&
+        incoming().email == userEmail &&
+        (incoming().role in ['Room Finder', 'Room Lister'] || authEmail() == 'subham@roomee.com');
+      allow update: if isSignedIn() &&
+        isValidUserProfile(incoming()) && (
+          isAdmin() || (
+            authEmail() == userEmail &&
+            incoming().email == existing().email &&
+            incoming().role in ['Room Finder', 'Room Lister']
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if isVerifiedEmail() &&
+        isValidListing(incoming()) && (
+          isAdmin() || (
+            incoming().ownerEmail == authEmail() &&
+            (!('isVerified' in incoming()) || incoming().isVerified == false)
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidListing(incoming()) && (
+          isAdmin() || (
+            existing().ownerEmail == authEmail() &&
+            incoming().ownerEmail == existing().ownerEmail &&
+            (!('isVerified' in incoming()) || incoming().isVerified == existing().isVerified)
+          )
+        );
+      allow delete: if isVerifiedEmail() && (isAdmin() || existing().ownerEmail == authEmail());
+    }
+
+    match /visit_requests/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        ('requesterEmail' in resource.data && resource.data.requesterEmail == authEmail()) ||
+        ('ownerEmail' in resource.data && resource.data.ownerEmail == authEmail())
+      );
+      allow create: if isVerifiedEmail() &&
+        isValidVisitRequest(incoming()) &&
+        incoming().requesterEmail == authEmail() &&
+        incoming().status == 'Pending' &&
+        (!('requesterUid' in incoming()) || incoming().requesterUid == '' || incoming().requesterUid == request.auth.uid);
+      allow update: if isVerifiedEmail() &&
+        isValidVisitRequest(incoming()) && (
+          isAdmin() ||
+          (
+            (
+              ('ownerEmail' in existing() && existing().ownerEmail == authEmail()) ||
+              (
+                'propertyId' in existing() &&
+                exists(/databases/$(database)/documents/listings/$(existing().propertyId)) &&
+                get(/databases/$(database)/documents/listings/$(existing().propertyId)).data.get('ownerEmail', '') == authEmail()
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hostResponseNote', 'updatedAt']) &&
+            incoming().status in ['Accepted', 'Rejected', 'Pending']
+          ) ||
+          (
+            ('requesterEmail' in existing() && existing().requesterEmail == authEmail()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            incoming().status == 'Cancelled'
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /messages/{messageId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        ('finderEmail' in resource.data && resource.data.finderEmail == authEmail()) ||
+        ('senderEmail' in resource.data && resource.data.senderEmail == authEmail()) ||
+        ('ownerEmail' in resource.data && resource.data.ownerEmail == authEmail())
+      );
+      allow create: if isVerifiedEmail() &&
+        isValidChatMessage(incoming()) &&
+        incoming().senderEmail == authEmail() &&
+        (
+          incoming().finderEmail == authEmail() ||
+          ('ownerEmail' in incoming() && incoming().ownerEmail == authEmail()) ||
+          isAdmin()
+        );
+      allow update, delete: if isAdmin();
+    }
+  }
+}

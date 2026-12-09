@@ -109,8 +109,9 @@ fun AuthBottomSheet(
                 
                 val emailInput = remember { mutableStateOf("") }
                 val passwordInput = remember { mutableStateOf("") }
-                
-                Spacer(modifier = Modifier.height(28.dp))
+                var passwordVisible by remember { mutableStateOf(false) }
+
+                Spacer(modifier = Modifier.height(24.dp))
 
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.padding(16.dp))
@@ -118,20 +119,27 @@ fun AuthBottomSheet(
                     OutlinedTextField(
                         value = emailInput.value,
                         onValueChange = { emailInput.value = it },
-                        label = { Text("Email") },
+                        label = { Text("Email Address") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = passwordInput.value,
                         onValueChange = { passwordInput.value = it },
                         label = { Text("Password") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        shape = MaterialTheme.shapes.medium,
+                        visualTransformation = if (passwordVisible) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Text(if (passwordVisible) "Hide" else "Show", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
                     
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -139,30 +147,48 @@ fun AuthBottomSheet(
                     ) {
                         Button(
                             onClick = {
-                                if (emailInput.value.isNotBlank() && passwordInput.value.isNotBlank()) {
-                                    isLoading = true
-                                    viewModel.loginWithEmail(emailInput.value.trim(), passwordInput.value, context) {
-                                        isLoading = false
+                                val trimmedEmail = emailInput.value.trim()
+                                val pass = passwordInput.value
+                                when {
+                                    trimmedEmail.isEmpty() || !android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches() -> {
+                                        Toast.makeText(context, "Please enter a valid email address", Toast.LENGTH_SHORT).show()
                                     }
-                                } else {
-                                    Toast.makeText(context, "Please enter email and password", Toast.LENGTH_SHORT).show()
+                                    pass.length < 6 -> {
+                                        Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
+                                    }
+                                    else -> {
+                                        isLoading = true
+                                        viewModel.loginWithEmail(trimmedEmail, pass, context) {
+                                            isLoading = false
+                                        }
+                                    }
                                 }
                             },
+                            enabled = !isLoading,
                             modifier = Modifier.weight(1f).height(52.dp)
                         ) {
                             Text("Sign In")
                         }
                         OutlinedButton(
                             onClick = {
-                                if (emailInput.value.isNotBlank() && passwordInput.value.isNotBlank()) {
-                                    isLoading = true
-                                    viewModel.registerWithEmail(emailInput.value.trim(), passwordInput.value, context) {
-                                        isLoading = false
+                                val trimmedEmail = emailInput.value.trim()
+                                val pass = passwordInput.value
+                                when {
+                                    trimmedEmail.isEmpty() || !android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches() -> {
+                                        Toast.makeText(context, "Please enter a valid email address", Toast.LENGTH_SHORT).show()
                                     }
-                                } else {
-                                    Toast.makeText(context, "Please enter email and password", Toast.LENGTH_SHORT).show()
+                                    pass.length < 6 -> {
+                                        Toast.makeText(context, "Password must be at least 6 characters", Toast.LENGTH_SHORT).show()
+                                    }
+                                    else -> {
+                                        isLoading = true
+                                        viewModel.registerWithEmail(trimmedEmail, pass, context) {
+                                            isLoading = false
+                                        }
+                                    }
                                 }
                             },
+                            enabled = !isLoading,
                             modifier = Modifier.weight(1f).height(52.dp)
                         ) {
                             Text("Register")
@@ -270,18 +296,27 @@ fun AuthBottomSheet(
 
                     Button(
                         onClick = {
+                            val safeEmail = email?.trim()
+                            if (safeEmail.isNullOrBlank()) {
+                                Toast.makeText(context, "Session expired. Please sign in again.", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             viewModel.saveProfile(
                                 UserProfile(
-                                    email = email!!,
-                                    name = name,
-                                    phone = phone,
+                                    email = safeEmail,
+                                    name = name.trim(),
+                                    phone = phone.trim(),
                                     role = selectedRole,
-                                    bio = bio,
+                                    bio = bio.trim(),
                                     gender = selectedGender,
-                                    universityOrWorkplace = workplace
-                                )
-                            )
-                            onAuthComplete()
+                                    universityOrWorkplace = workplace.trim()
+                                ),
+                                context = context
+                            ) { saved ->
+                                if (saved) {
+                                    onAuthComplete()
+                                }
+                            }
                         },
                         enabled = name.isNotBlank() && phone.isNotBlank(),
                         modifier = Modifier

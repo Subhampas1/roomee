@@ -1,3 +1,25 @@
 <resources>
     <string name="app_name">Roomee</string>
+    <string name="internet_required_title">Internet Connection Required</string>
+    <string name="internet_required_message">Roomee requires an active internet connection to load live stays, sign in, message hosts, and submit room bookings effectively.</string>
+    <string name="offline_banner_title">No Internet Connection</string>
+    <string name="offline_banner_subtitle">Connect to Wi-Fi or mobile data so Roomee works effectively.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_network_settings">Settings</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_scroll_to_top">Back to top</string>
+    <string name="loading_more_stays">Loading more stays…</string>
+    <string name="load_more_stays">Load More Stays</string>
+    <string name="saved_stays_empty_title">No saved stays yet</string>
+    <string name="saved_stays_empty_subtitle">Tap the heart icon on any room to shortlist it for quick comparison.</string>
+    <string name="favorite_add">Save to shortlist</string>
+    <string name="favorite_remove">Remove from shortlist</string>
+    <string name="theme_mode_label">Appearance</string>
+    <string name="booking_code_copied">Booking code %1$s copied</string>
+    <string name="request_call_cta">Request Call</string>
+    <string name="call_applicant_cta">Call Applicant</string>
+    <string name="host_privacy_note">Owner mobile numbers stay private. Send a message or request a callback and the host will reach out directly.</string>
+    <string name="callback_request_title">Request a Callback</string>
+    <string name="callback_request_sent">Callback request sent! Host can now call you directly.</string>
+    <string name="chat_privacy_subtitle">In-app chat • Phone numbers stay private</string>
 </resources>

@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +18,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,10 +34,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.data.PropertyListing
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
+import com.example.data.normalizeGenderDisplay
+import com.example.data.normalizeRoomTypeDisplay
+import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.components.StatusBadge
 import com.example.viewmodel.RoomeeViewModel
 
@@ -122,7 +131,7 @@ fun AdminDashboardScreen(
                                 0 -> Icon(Icons.Default.Dashboard, contentDescription = null)
                                 1 -> Icon(Icons.Default.HomeWork, contentDescription = null)
                                 2 -> Icon(Icons.Default.People, contentDescription = null)
-                                else -> Icon(Icons.Default.Assignment, contentDescription = null)
+                                else -> Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = null)
                             }
                         }
                     )
@@ -174,9 +183,9 @@ fun AdminDashboardScreen(
     }
 
     // Edit Property Dialog
-    if (editingListing != null) {
+    editingListing?.let { listingToEdit ->
         AdminEditPropertyDialog(
-            listing = editingListing!!,
+            listing = listingToEdit,
             onDismiss = { editingListing = null },
             onSave = { updated ->
                 viewModel.updateListing(updated)
@@ -186,9 +195,9 @@ fun AdminDashboardScreen(
     }
 
     // Edit User Dialog
-    if (editingUser != null) {
+    editingUser?.let { userToEdit ->
         AdminEditUserDialog(
-            user = editingUser!!,
+            user = userToEdit,
             onDismiss = { editingUser = null },
             onSave = { updated ->
                 viewModel.updateUserProfile(updated)
@@ -198,7 +207,7 @@ fun AdminDashboardScreen(
     }
 
     // Delete Confirmation Dialog
-    if (deleteItemId != null) {
+    deleteItemId?.let { idToDelete ->
         AlertDialog(
             onDismissRequest = {
                 deleteItemId = null
@@ -213,11 +222,12 @@ fun AdminDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val id = deleteItemId ?: return@Button
-                        when (deleteItemType) {
-                            "Listing" -> viewModel.deleteListing(id)
-                            "User" -> viewModel.deleteUser(id)
-                            "Booking" -> viewModel.deleteVisitRequest(id)
+                        if (idToDelete.isNotBlank()) {
+                            when (deleteItemType) {
+                                "Listing" -> viewModel.deleteListing(idToDelete)
+                                "User" -> viewModel.deleteUser(idToDelete)
+                                "Booking" -> viewModel.deleteVisitRequest(idToDelete)
+                            }
                         }
                         deleteItemId = null
                         deleteItemType = null
@@ -501,25 +511,31 @@ fun AdminPropertiesTab(
             )
 
             // Filter Chips
-            Row(
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = filterVerifiedOnly == null,
-                    onClick = { filterVerifiedOnly = null },
-                    label = { Text("All (${listings.size})") }
-                )
-                FilterChip(
-                    selected = filterVerifiedOnly == true,
-                    onClick = { filterVerifiedOnly = true },
-                    label = { Text("Verified (${listings.count { it.isVerified }})") }
-                )
-                FilterChip(
-                    selected = filterVerifiedOnly == false,
-                    onClick = { filterVerifiedOnly = false },
-                    label = { Text("Unverified (${listings.count { !it.isVerified }})") }
-                )
+                item {
+                    FilterChip(
+                        selected = filterVerifiedOnly == null,
+                        onClick = { filterVerifiedOnly = null },
+                        label = { Text("All (${listings.size})") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filterVerifiedOnly == true,
+                        onClick = { filterVerifiedOnly = true },
+                        label = { Text("Verified (${listings.count { it.isVerified }})") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filterVerifiedOnly == false,
+                        onClick = { filterVerifiedOnly = false },
+                        label = { Text("Unverified (${listings.count { !it.isVerified }})") }
+                    )
+                }
             }
 
             if (filteredListings.isEmpty()) {
@@ -537,13 +553,22 @@ fun AdminPropertiesTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
-                    items(filteredListings, key = { it.id }) { listing ->
+                    itemsIndexed(
+                        items = filteredListings,
+                        key = { index, listing -> if (listing.id.isNotBlank()) "${listing.id}_$index" else "listing_$index" }
+                    ) { _, listing ->
                         AdminPropertyCard(
                             listing = listing,
-                            onToggleVerify = { onToggleVerify(listing.id, !listing.isVerified) },
+                            onToggleVerify = {
+                                if (listing.id.isNotBlank()) onToggleVerify(listing.id, !listing.isVerified)
+                            },
                             onEdit = { onEditListing(listing) },
-                            onDelete = { onDeleteListing(listing.id, listing.title) },
-                            onView = { onViewDetails(listing.id) }
+                            onDelete = {
+                                if (listing.id.isNotBlank()) onDeleteListing(listing.id, listing.title)
+                            },
+                            onView = {
+                                if (listing.id.isNotBlank()) onViewDetails(listing.id)
+                            }
                         )
                     }
                 }
@@ -571,8 +596,8 @@ fun AdminPropertyCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Thumbnail
-                AsyncImage(
-                    model = listing.imageUrl.ifEmpty { "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?q=80&w=300" },
+                RoomeeAsyncImage(
+                    imageUrl = listing.imageUrl.ifEmpty { "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?q=80&w=300" },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -625,7 +650,7 @@ fun AdminPropertyCard(
 
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${listing.locality} • ₹${listing.rentPerMonth}/mo • ${listing.roomType}",
+                        text = "${listing.locality} • ₹${listing.rentPerMonth}/mo • ${normalizeRoomTypeDisplay(listing.roomType)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -694,7 +719,7 @@ fun AdminPropertyCard(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        Icons.Default.OpenInNew,
+                        Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = "View",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
@@ -750,11 +775,11 @@ fun AdminUsersTab(
             shape = RoundedCornerShape(12.dp)
         )
 
-        Row(
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            roles.forEach { role ->
+            items(roles) { role ->
                 FilterChip(
                     selected = selectedRoleFilter == role,
                     onClick = { selectedRoleFilter = role },
@@ -777,12 +802,19 @@ fun AdminUsersTab(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(filteredUsers, key = { it.email }) { user ->
+                itemsIndexed(
+                    items = filteredUsers,
+                    key = { index, user -> if (user.email.isNotBlank()) "${user.email}_$index" else "user_$index" }
+                ) { _, user ->
                     AdminUserCard(
                         user = user,
-                        onChangeRole = { newRole -> onChangeRole(user.email, newRole) },
+                        onChangeRole = { newRole ->
+                            if (user.email.isNotBlank()) onChangeRole(user.email, newRole)
+                        },
                         onEdit = { onEditUser(user) },
-                        onDelete = { onDeleteUser(user.email, user.name) }
+                        onDelete = {
+                            if (user.email.isNotBlank()) onDeleteUser(user.email, user.name)
+                        }
                     )
                 }
             }
@@ -950,11 +982,11 @@ fun AdminBookingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            statuses.forEach { status ->
+            items(statuses) { status ->
                 FilterChip(
                     selected = filterStatus == status,
                     onClick = { filterStatus = status },
@@ -977,13 +1009,16 @@ fun AdminBookingsTab(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(filtered, key = { it.id }) { request ->
+                itemsIndexed(
+                    items = filtered,
+                    key = { index, req -> if (req.id.isNotBlank()) "${req.id}_$index" else "req_$index" }
+                ) { _, request ->
                     AdminBookingCard(
                         request = request,
-                        onAccept = { onUpdateStatus(request.id, "Accepted") },
-                        onReject = { onUpdateStatus(request.id, "Rejected") },
-                        onResetPending = { onUpdateStatus(request.id, "Pending") },
-                        onDelete = { onDeleteRequest(request.id, request.propertyTitle) }
+                        onAccept = { if (request.id.isNotBlank()) onUpdateStatus(request.id, "Accepted") },
+                        onReject = { if (request.id.isNotBlank()) onUpdateStatus(request.id, "Rejected") },
+                        onResetPending = { if (request.id.isNotBlank()) onUpdateStatus(request.id, "Pending") },
+                        onDelete = { if (request.id.isNotBlank()) onDeleteRequest(request.id, request.propertyTitle) }
                     )
                 }
             }
@@ -1010,18 +1045,35 @@ fun AdminBookingCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = request.propertyTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    if (request.bookingCode.isNotBlank() || request.bookingType.isNotBlank()) {
+                        Text(
+                            text = listOfNotNull(
+                                request.bookingType.takeIf { it.isNotBlank() },
+                                request.bookingCode.takeIf { it.isNotBlank() }?.let { "#$it" }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = request.propertyTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 StatusBadge(status = request.status)
             }
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Requested Date: ${request.date} ${if (request.timeSlot.isNotBlank()) "(${request.timeSlot})" else ""}",
+                text = "Applicant: ${request.requesterName.ifBlank { request.requesterEmail }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Date: ${request.date} ${if (request.timeSlot.isNotBlank()) "(${request.timeSlot})" else if (request.bookingType == "Book Room") "(${request.roomsRequested} room(s))" else ""}",
                 style = MaterialTheme.typography.bodyMedium
             )
 
@@ -1087,8 +1139,13 @@ fun AdminEditPropertyDialog(
     var locality by remember { mutableStateOf(listing.locality) }
     var rent by remember { mutableStateOf(listing.rentPerMonth.toString()) }
     var deposit by remember { mutableStateOf(listing.deposit.toString()) }
-    var roomType by remember { mutableStateOf(listing.roomType) }
-    var genderAllowed by remember { mutableStateOf(listing.genderAllowed) }
+    var roomsAvailable by remember { mutableStateOf(listing.roomsAvailable.toString()) }
+    var roomType by remember { mutableStateOf(normalizeRoomTypeDisplay(listing.roomType)) }
+    var roomTypeExpanded by remember { mutableStateOf(false) }
+    var genderAllowed by remember {
+        mutableStateOf(normalizeGenderDisplay(listing.genderAllowed).ifBlank { "Boys" })
+    }
+    var genderExpanded by remember { mutableStateOf(false) }
     var amenities by remember { mutableStateOf(listing.amenities) }
     var ownerName by remember { mutableStateOf(listing.ownerName) }
     var ownerPhone by remember { mutableStateOf(listing.ownerPhone) }
@@ -1133,19 +1190,71 @@ fun AdminEditPropertyDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                OutlinedTextField(
+                    value = roomsAvailable,
+                    onValueChange = { roomsAvailable = it },
+                    label = { Text("Rooms Available") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = roomType,
-                        onValueChange = { roomType = it },
-                        label = { Text("Room Type") },
+                    ExposedDropdownMenuBox(
+                        expanded = roomTypeExpanded,
+                        onExpandedChange = { roomTypeExpanded = it },
                         modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = genderAllowed,
-                        onValueChange = { genderAllowed = it },
-                        label = { Text("Tenant Allowed") },
+                    ) {
+                        OutlinedTextField(
+                            value = roomType,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Room Type") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = roomTypeExpanded) },
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = roomTypeExpanded,
+                            onDismissRequest = { roomTypeExpanded = false }
+                        ) {
+                            listOf("Single Bed", "Double Bed", "1BHK", "2BHK").forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = {
+                                        roomType = option
+                                        roomTypeExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = genderExpanded,
+                        onExpandedChange = { genderExpanded = it },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        OutlinedTextField(
+                            value = genderAllowed,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Tenant Allowed") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = genderExpanded) },
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = genderExpanded,
+                            onDismissRequest = { genderExpanded = false }
+                        ) {
+                            listOf("Boys", "Girls").forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = {
+                                        genderAllowed = option
+                                        genderExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = amenities,
@@ -1189,16 +1298,17 @@ fun AdminEditPropertyDialog(
             Button(
                 onClick = {
                     val updated = listing.copy(
-                        title = title,
-                        locality = locality,
-                        rentPerMonth = rent.toIntOrNull() ?: listing.rentPerMonth,
-                        deposit = deposit.toIntOrNull() ?: listing.deposit,
-                        roomType = roomType,
-                        genderAllowed = genderAllowed,
-                        amenities = amenities,
-                        ownerName = ownerName,
-                        ownerPhone = ownerPhone,
-                        description = description,
+                        title = title.trim(),
+                        locality = locality.trim(),
+                        rentPerMonth = rent.toIntOrNull()?.coerceAtLeast(0) ?: listing.rentPerMonth,
+                        deposit = deposit.toIntOrNull()?.coerceAtLeast(0) ?: listing.deposit,
+                        roomsAvailable = roomsAvailable.toIntOrNull()?.coerceAtLeast(1) ?: listing.roomsAvailable,
+                        roomType = roomType.trim(),
+                        genderAllowed = genderAllowed.trim(),
+                        amenities = amenities.trim(),
+                        ownerName = ownerName.trim(),
+                        ownerPhone = ownerPhone.trim(),
+                        description = description.trim(),
                         isVerified = isVerified
                     )
                     onSave(updated)
@@ -1252,8 +1362,8 @@ fun AdminEditUserDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Role:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Admin", "Room Lister", "Room Finder").forEach { r ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Admin", "Room Lister", "Room Finder")) { r ->
                         FilterChip(
                             selected = role == r,
                             onClick = { role = r },

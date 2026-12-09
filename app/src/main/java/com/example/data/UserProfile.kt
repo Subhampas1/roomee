@@ -1,5 +1,10 @@
 package com.example.data
 
+import androidx.annotation.Keep
+import com.google.firebase.firestore.IgnoreExtraProperties
+
+@Keep
+@IgnoreExtraProperties
 data class UserProfile(
     val email: String = "",
     val name: String = "",
