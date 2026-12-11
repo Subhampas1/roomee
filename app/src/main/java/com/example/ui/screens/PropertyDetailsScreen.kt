@@ -84,6 +84,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +135,8 @@ fun PropertyDetailsScreen(
     onBack: () -> Unit,
     isModal: Boolean = false,
     onViewBookings: (() -> Unit)? = null,
+    autoOpenChat: Boolean = false,
+    initialChatFinderEmail: String = "",
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -158,6 +161,21 @@ fun PropertyDetailsScreen(
     val isFavorite = property != null && property.id.isNotBlank() && property.id in favoriteIds
     val isAdmin = currentUserProfile?.role == "Admin"
     val coroutineScope = rememberCoroutineScope()
+
+    val cleanActiveEmail = currentUserEmail?.trim()?.lowercase().orEmpty()
+    val cleanInitialFinder = initialChatFinderEmail.trim().lowercase()
+    val canOpenRequestedChatThread = cleanActiveEmail.isNotBlank() && (
+        cleanInitialFinder.isBlank() ||
+            cleanInitialFinder == cleanActiveEmail ||
+            property?.ownerEmail.equals(cleanActiveEmail, ignoreCase = true) ||
+            isAdmin
+        )
+
+    LaunchedEffect(autoOpenChat, property?.id, cleanActiveEmail, canOpenRequestedChatThread) {
+        if (autoOpenChat && property != null && canOpenRequestedChatThread) {
+            showChatSheet = true
+        }
+    }
 
     if (isModal) {
         BackHandler { onBack() }
@@ -954,13 +972,25 @@ fun PropertyDetailsScreen(
     }
 
     val chatUserEmail = currentUserEmail
-    if (showChatSheet && !chatUserEmail.isNullOrBlank() && property.id.isNotBlank()) {
+    val resolvedChatFinder = if (
+        cleanInitialFinder.isNotBlank() &&
+        !chatUserEmail.isNullOrBlank() &&
+        (cleanInitialFinder.equals(chatUserEmail, ignoreCase = true) ||
+            property.ownerEmail.equals(chatUserEmail, ignoreCase = true) ||
+            isAdmin)
+    ) {
+        cleanInitialFinder
+    } else {
+        chatUserEmail.orEmpty()
+    }
+    if (showChatSheet && !chatUserEmail.isNullOrBlank() && resolvedChatFinder.isNotBlank() && property.id.isNotBlank()) {
+        val isHostView = !chatUserEmail.equals(resolvedChatFinder, ignoreCase = true)
         ChatSheet(
             propertyId = property.id,
-            finderEmail = chatUserEmail,
-            chatTitle = property.ownerName.ifBlank { "Property Host" },
+            finderEmail = resolvedChatFinder,
+            chatTitle = if (isHostView) "Applicant Chat" else property.ownerName.ifBlank { "Property Host" },
             propertySubtitle = property.title,
-            otherPartyLabel = "Host",
+            otherPartyLabel = if (isHostView) "Applicant" else "Host",
             viewModel = viewModel,
             onDismissRequest = { showChatSheet = false }
         )
@@ -1236,25 +1266,27 @@ private fun SpecTile(
     }
 }
 
+@Composable
 private fun getAmenityIconAndColor(amenity: String, defaultColor: Color): Pair<ImageVector, Color> {
+    val isDark = com.example.ui.theme.LocalRoomeeDarkTheme.current
     val lower = amenity.lowercase()
     return when {
         lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("internet") ->
-            Pair(Icons.Default.Wifi, Color(0xFF155FA8))
+            Pair(Icons.Default.Wifi, if (isDark) Color(0xFF7CC0FF) else Color(0xFF155FA8))
         lower.contains("laundry") || lower.contains("washing") ->
-            Pair(Icons.Default.LocalLaundryService, Color(0xFF00838F))
+            Pair(Icons.Default.LocalLaundryService, if (isDark) Color(0xFF5EEAD4) else Color(0xFF007A85))
         lower.contains("bath") || lower.contains("attached") ->
-            Pair(Icons.Default.Bathtub, Color(0xFF00796B))
+            Pair(Icons.Default.Bathtub, if (isDark) Color(0xFF6EE7B7) else Color(0xFF0E7458))
         lower.contains("kitchen") || lower.contains("cook") ->
-            Pair(Icons.Default.Kitchen, Color(0xFFE65100))
+            Pair(Icons.Default.Kitchen, if (isDark) Color(0xFFFDBA74) else Color(0xFFD94F1C))
         lower.contains("tv") || lower.contains("television") ->
-            Pair(Icons.Default.Tv, Color(0xFF6A1B9A))
+            Pair(Icons.Default.Tv, if (isDark) Color(0xFFD8B4FE) else Color(0xFF6B21A8))
         lower.contains("ac") || lower.contains("air condition") || lower.contains("a/c") ->
-            Pair(Icons.Default.AcUnit, Color(0xFF0277BD))
+            Pair(Icons.Default.AcUnit, if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1))
         lower.contains("park") || lower.contains("garage") ->
-            Pair(Icons.Default.LocalParking, Color(0xFF5D4037))
+            Pair(Icons.Default.LocalParking, if (isDark) Color(0xFFFCD34D) else Color(0xFF6D4C41))
         lower.contains("food") || lower.contains("meal") || lower.contains("tiffin") ->
-            Pair(Icons.Default.Restaurant, Color(0xFFC2185B))
+            Pair(Icons.Default.Restaurant, if (isDark) Color(0xFFF9A8D4) else Color(0xFFBE185D))
         else -> Pair(Icons.Default.CheckCircle, defaultColor)
     }
 }

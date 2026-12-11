@@ -5,6 +5,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -21,13 +22,23 @@ class CatboxImageUploader(
         if (bytes.isEmpty()) {
             return Result.failure(IllegalArgumentException("Image payload is empty"))
         }
+        if (bytes.size > MAX_UPLOAD_BYTES) {
+            return Result.failure(IllegalArgumentException("Image payload exceeds 10 MB limit"))
+        }
+        val safeFileName = fileName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+            .ifBlank { "image.jpg" }
+
         return try {
             val requestBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("reqtype", "fileupload")
                 .addFormDataPart(
                     "fileToUpload",
-                    fileName.ifBlank { "image.jpg" },
+                    safeFileName,
                     bytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
                 )
                 .build()
@@ -47,7 +58,13 @@ class CatboxImageUploader(
                     rawBody.startsWith("http://") -> rawBody.replaceFirst("http://", "https://")
                     else -> ""
                 }
-                if (normalized.isBlank() || normalized.contains(" ") || normalized.length > 1000) {
+                val host = runCatching { URI(normalized).host?.lowercase() }.getOrNull()
+                if (
+                    normalized.isBlank() ||
+                    normalized.contains(" ") ||
+                    normalized.length > 1000 ||
+                    host !in ALLOWED_IMAGE_HOSTS
+                ) {
                     Result.failure(IllegalStateException("Unexpected upload response"))
                 } else {
                     Result.success(normalized)
@@ -60,9 +77,13 @@ class CatboxImageUploader(
 
     companion object {
         const val DEFAULT_UPLOAD_URL = "https://catbox.moe/user/api.php"
+        const val MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+        val ALLOWED_IMAGE_HOSTS = setOf("files.catbox.moe", "catbox.moe")
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)

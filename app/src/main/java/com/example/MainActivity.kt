@@ -1,11 +1,17 @@
 @file:OptIn(ExperimentalSharedTransitionApi::class)
 package com.example
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -46,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -59,12 +66,16 @@ import androidx.navigation.navArgument
 import com.example.ui.components.InternetRequiredDialog
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.openNetworkSettings
+import android.content.Intent
+import com.example.notifications.RoomeeNotificationHelper
 import com.example.ui.screens.AddPropertyScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.BookingsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PropertyDetailsScreen
+import com.example.ui.screens.RoomeeSplashScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.utils.ThemePreference
 import com.example.viewmodel.RoomeeViewModel
@@ -72,37 +83,94 @@ import com.example.viewmodel.RoomeeViewModel
 class MainActivity : ComponentActivity() {
     private val viewModel: RoomeeViewModel by viewModels()
 
+    private var latestLaunchIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Protect against tapjacking without blocking emulator/preview screen streaming
         window.decorView.filterTouchesWhenObscured = true
+        latestLaunchIntent = intent
 
         enableEdgeToEdge()
         setContent {
             val themePref by viewModel.themePreference.collectAsStateWithLifecycle()
+            var showSplash by rememberSaveable { mutableStateOf(true) }
             val isDark = when (themePref) {
                 ThemePreference.SYSTEM -> isSystemInDarkTheme()
                 ThemePreference.LIGHT -> false
                 ThemePreference.DARK -> true
             }
+            DisposableEffect(isDark, showSplash) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                    navigationBarStyle = if (isDark || showSplash) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+                onDispose {}
+            }
             MyApplicationTheme(darkTheme = isDark) {
-                RoomeeApp(viewModel)
+                if (showSplash) {
+                    RoomeeSplashScreen(
+                        onSplashFinished = { showSplash = false }
+                    )
+                } else {
+                    RoomeeApp(viewModel = viewModel, launchIntent = latestLaunchIntent)
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        latestLaunchIntent = intent
     }
 }
 
 @Composable
-fun RoomeeApp(viewModel: RoomeeViewModel) {
+fun RoomeeApp(
+    viewModel: RoomeeViewModel,
+    launchIntent: Intent? = null
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val userRole by viewModel.userRole.collectAsStateWithLifecycle()
     val pendingBookingsCount by viewModel.pendingBookingsCount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val currentUserEmail by viewModel.currentUserEmail.collectAsStateWithLifecycle()
+    val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val isVerifiedAdmin = !currentUserEmail.isNullOrBlank() &&
+        userRole.equals("Admin", ignoreCase = true) &&
+        currentUserProfile?.role.equals("Admin", ignoreCase = true)
     val context = LocalContext.current
     var offlineDialogDismissed by remember { mutableStateOf(false) }
+    var askedPushPermission by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            RoomeeNotificationHelper.createNotificationChannels(context)
+            viewModel.syncPushRegistrations()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (RoomeeNotificationHelper.hasNotificationPermission(context)) {
+            RoomeeNotificationHelper.createNotificationChannels(context)
+            viewModel.syncPushRegistrations()
+        } else if (!askedPushPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedPushPermission = true
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(isOnline) {
         if (isOnline) {
@@ -122,11 +190,71 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
         }
     }
 
+    LaunchedEffect(launchIntent, currentUserEmail, currentRoute) {
+        if (currentRoute == null) return@LaunchedEffect
+        val target = launchIntent?.getStringExtra(RoomeeNotificationHelper.EXTRA_NAV_TARGET)
+            ?: return@LaunchedEffect
+        val notifId = launchIntent.getStringExtra(RoomeeNotificationHelper.EXTRA_NOTIFICATION_ID).orEmpty()
+        if (notifId.isNotBlank() && notifId.length <= 128 && !notifId.contains("/")) {
+            viewModel.markNotificationRead(notifId)
+        }
+        when (target) {
+            RoomeeNotificationHelper.NAV_BOOKINGS -> {
+                if (!currentUserEmail.isNullOrBlank()) {
+                    navigateToTab("bookings")
+                } else {
+                    navigateToTab("home")
+                }
+            }
+            RoomeeNotificationHelper.NAV_NOTIFICATIONS -> {
+                navController.navigate("notifications") { launchSingleTop = true }
+            }
+            RoomeeNotificationHelper.NAV_PROPERTY -> {
+                val propId = launchIntent.getStringExtra(RoomeeNotificationHelper.EXTRA_PROPERTY_ID)?.trim().orEmpty()
+                val isSafePropId = propId.isNotBlank() &&
+                    propId.length <= 128 &&
+                    !propId.contains("/") &&
+                    !propId.contains("..") &&
+                    !propId.contains("?") &&
+                    !propId.contains("#")
+                val rawOpenChat = launchIntent.getBooleanExtra(RoomeeNotificationHelper.EXTRA_OPEN_CHAT, false)
+                val openChat = rawOpenChat && !currentUserEmail.isNullOrBlank()
+                val rawFinderEmail = launchIntent.getStringExtra(RoomeeNotificationHelper.EXTRA_FINDER_EMAIL)
+                    ?.trim()
+                    ?.lowercase()
+                    .orEmpty()
+                val safeFinderEmail = if (
+                    openChat &&
+                    rawFinderEmail.length <= 254 &&
+                    !rawFinderEmail.contains("/") &&
+                    !rawFinderEmail.contains("..") &&
+                    !rawFinderEmail.any { it.isWhitespace() }
+                ) {
+                    rawFinderEmail
+                } else {
+                    ""
+                }
+                if (isSafePropId) {
+                    navController.navigate(
+                        "details/${Uri.encode(propId)}?openChat=$openChat&finderEmail=${Uri.encode(safeFinderEmail)}"
+                    ) { launchSingleTop = true }
+                }
+            }
+        }
+        launchIntent.removeExtra(RoomeeNotificationHelper.EXTRA_NAV_TARGET)
+    }
+
     Scaffold(
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface
-            ) {
+            Column {
+                androidx.compose.material3.HorizontalDivider(
+                    thickness = androidx.compose.ui.unit.Dp.Hairline,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = androidx.compose.ui.unit.Dp(0f)
+                ) {
                 NavigationBarItem(
                     selected = currentRoute == "home",
                     onClick = {
@@ -165,7 +293,7 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                     },
                     label = { Text("Bookings") }
                 )
-                if (userRole == "Admin") {
+                if (isVerifiedAdmin) {
                     NavigationBarItem(
                         selected = currentRoute == "admin",
                         onClick = { navigateToTab("admin") },
@@ -178,7 +306,7 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                         label = { Text("Admin") }
                     )
                 }
-                if (userRole == "Room Lister" || userRole == "Admin") {
+                if (userRole == "Room Lister" || isVerifiedAdmin) {
                     NavigationBarItem(
                         selected = currentRoute == "add",
                         onClick = { navigateToTab("add") },
@@ -202,6 +330,7 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                     },
                     label = { Text("Profile") }
                 )
+            }
             }
         }
     ) { innerPadding ->
@@ -245,10 +374,29 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                             navController.navigate("add") { launchSingleTop = true }
                         },
                         onNavigateToAdmin = {
-                            navigateToTab("admin")
+                            if (isVerifiedAdmin) navigateToTab("admin")
+                        },
+                        onNavigateToNotifications = {
+                            navController.navigate("notifications") { launchSingleTop = true }
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this
+                    )
+                }
+                composable("notifications") {
+                    NotificationsScreen(
+                        viewModel = viewModel,
+                        onBack = { navController.navigateUp() },
+                        onOpenProperty = { propertyId, openChat, finderEmail ->
+                            if (propertyId.isNotBlank()) {
+                                navController.navigate(
+                                    "details/${Uri.encode(propertyId)}?openChat=$openChat&finderEmail=${Uri.encode(finderEmail)}"
+                                ) { launchSingleTop = true }
+                            }
+                        },
+                        onOpenBookings = {
+                            navigateToTab("bookings")
+                        }
                     )
                 }
                 composable("bookings") {
@@ -265,37 +413,60 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                     )
                 }
                 composable("admin") {
-                    AdminDashboardScreen(
-                        viewModel = viewModel,
-                        onBack = {
+                    if (isVerifiedAdmin) {
+                        AdminDashboardScreen(
+                            viewModel = viewModel,
+                            onBack = {
+                                navController.navigate("home") {
+                                    popUpTo("home") { inclusive = false }
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNavigateToAddProperty = {
+                                navController.navigate("add") { launchSingleTop = true }
+                            },
+                            onNavigateToPropertyDetails = { propertyId ->
+                                if (propertyId.isNotBlank()) {
+                                    navController.navigate("details/${Uri.encode(propertyId)}") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) {
                             navController.navigate("home") {
                                 popUpTo("home") { inclusive = false }
                                 launchSingleTop = true
                             }
-                        },
-                        onNavigateToAddProperty = {
-                            navController.navigate("add") { launchSingleTop = true }
-                        },
-                        onNavigateToPropertyDetails = { propertyId ->
-                            if (propertyId.isNotBlank()) {
-                                navController.navigate("details/${Uri.encode(propertyId)}") {
-                                    launchSingleTop = true
-                                }
-                            }
                         }
-                    )
+                    }
                 }
                 composable(
-                    route = "details/{propertyId}",
-                    arguments = listOf(navArgument("propertyId") { type = NavType.StringType })
+                    route = "details/{propertyId}?openChat={openChat}&finderEmail={finderEmail}",
+                    arguments = listOf(
+                        navArgument("propertyId") { type = NavType.StringType },
+                        navArgument("openChat") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                        navArgument("finderEmail") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }
+                    )
                 ) { backStackEntry ->
                     val rawId = backStackEntry.arguments?.getString("propertyId") ?: return@composable
                     val propertyId = Uri.decode(rawId)
+                    val openChat = backStackEntry.arguments?.getBoolean("openChat") ?: false
+                    val rawFinder = backStackEntry.arguments?.getString("finderEmail").orEmpty()
                     PropertyDetailsScreen(
                         propertyId = propertyId,
                         viewModel = viewModel,
                         onBack = { navController.navigateUp() },
                         onViewBookings = { navigateToTab("bookings") },
+                        autoOpenChat = openChat,
+                        initialChatFinderEmail = Uri.decode(rawFinder),
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this
                     )
@@ -311,10 +482,13 @@ fun RoomeeApp(viewModel: RoomeeViewModel) {
                         viewModel = viewModel,
                         onLogout = { viewModel.logout() },
                         onNavigateToAdmin = {
-                            navigateToTab("admin")
+                            if (isVerifiedAdmin) navigateToTab("admin")
                         },
                         onNavigateToBookings = {
                             navigateToTab("bookings")
+                        },
+                        onNavigateToNotifications = {
+                            navController.navigate("notifications") { launchSingleTop = true }
                         }
                     )
                 }

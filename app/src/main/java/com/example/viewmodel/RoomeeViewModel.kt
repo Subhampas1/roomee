@@ -9,8 +9,11 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppNotification
 import com.example.data.AuthSessionProvider
 import com.example.data.AuthUserSession
 import com.example.data.CatboxImageUploader
@@ -19,11 +22,21 @@ import com.example.data.FilterState
 import com.example.data.FirebaseAuthSessionProvider
 import com.example.data.ImageUploader
 import com.example.data.ListingRepository
+import com.example.data.NotificationCategory
+import com.example.data.NotificationTargetType
+import com.example.data.PlatformAnnouncement
 import com.example.data.PropertyListing
 import com.example.data.RoomeeDataSource
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
 import com.example.data.mockListings
+import com.example.data.normalizeRoomTypeDisplay
+import com.example.notifications.AndroidSystemNotifier
+import com.example.notifications.FcmPushManager
+import com.example.notifications.NotificationJsonCodec
+import com.example.notifications.RoomeeUpdatesDigestEngine
+import com.example.notifications.RoomeeUpdatesWorker
+import com.example.notifications.SystemNotifier
 import com.example.utils.AndroidNetworkMonitor
 import com.example.utils.DataStoreUserPreferences
 import com.example.utils.LocationUtils
@@ -36,6 +49,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,7 +74,8 @@ class RoomeeViewModel @JvmOverloads constructor(
     private val imageUploader: ImageUploader = CatboxImageUploader(),
     private val initialLoadingDelayMs: Long = 1200L,
     private val networkMonitor: NetworkMonitor = AndroidNetworkMonitor(application),
-    private val preferencesStore: UserPreferencesStore = DataStoreUserPreferences(application)
+    private val preferencesStore: UserPreferencesStore = DataStoreUserPreferences(application),
+    private val systemNotifier: SystemNotifier = AndroidSystemNotifier(application)
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -72,6 +87,9 @@ class RoomeeViewModel @JvmOverloads constructor(
     val themePreference: StateFlow<ThemePreference> = preferencesStore.themePreference
     val emailNotificationsEnabled: StateFlow<Boolean> = preferencesStore.emailNotificationsEnabled
     val bookingAlertsEnabled: StateFlow<Boolean> = preferencesStore.bookingAlertsEnabled
+    val newListingAlertsEnabled: StateFlow<Boolean> = preferencesStore.newListingAlertsEnabled
+    val messageAlertsEnabled: StateFlow<Boolean> = preferencesStore.messageAlertsEnabled
+    val periodicUpdatesEnabled: StateFlow<Boolean> = preferencesStore.periodicUpdatesEnabled
     val preferredLanguage: StateFlow<String> = preferencesStore.preferredLanguage
 
     private val authListener: (AuthUserSession?) -> Unit = { session ->
@@ -79,12 +97,21 @@ class RoomeeViewModel @JvmOverloads constructor(
         if (_currentUserEmail.value != nextEmail) {
             _currentUserEmail.value = nextEmail
         }
+        val nextName = session?.displayName?.trim()?.takeIf { it.isNotBlank() }
+        if (_currentUserDisplayName.value != nextName) {
+            _currentUserDisplayName.value = nextName
+        }
     }
 
     private val _currentUserEmail = MutableStateFlow(
         authProvider.currentVerifiedUser()?.email?.trim()?.lowercase()
     )
     val currentUserEmail: StateFlow<String?> = _currentUserEmail
+
+    private val _currentUserDisplayName = MutableStateFlow(
+        authProvider.currentVerifiedUser()?.displayName?.trim()?.takeIf { it.isNotBlank() }
+    )
+    val currentUserDisplayName: StateFlow<String?> = _currentUserDisplayName
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val currentUserProfile: StateFlow<UserProfile?> = _currentUserEmail.flatMapLatest { email ->
@@ -134,10 +161,15 @@ class RoomeeViewModel @JvmOverloads constructor(
     }
 
     private fun isCurrentUserAdmin(): Boolean {
-        val email = _currentUserEmail.value?.trim()?.lowercase()
-        return email == "subham@roomee.com" ||
-            currentUserProfile.value?.role.equals("Admin", ignoreCase = true) ||
-            _userRole.value.equals("Admin", ignoreCase = true)
+        val session = authProvider.currentVerifiedUser() ?: return false
+        val activeEmail = _currentUserEmail.value?.trim()?.lowercase() ?: return false
+        if (!session.isEmailVerified || !session.email.equals(activeEmail, ignoreCase = true)) {
+            return false
+        }
+        val profile = currentUserProfile.value
+        return profile != null &&
+            profile.email.equals(activeEmail, ignoreCase = true) &&
+            profile.role.equals("Admin", ignoreCase = true)
     }
 
     fun refreshConnectivity(): Boolean {
@@ -212,9 +244,75 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun syncTopicsNow() {
+        FcmPushManager.syncTopicSubscriptions(
+            bookingAlerts = bookingAlertsEnabled.value,
+            newListingAlerts = newListingAlertsEnabled.value,
+            messageAlerts = messageAlertsEnabled.value,
+            periodicUpdates = periodicUpdatesEnabled.value
+        )
+    }
+
+    fun syncPushRegistrations() {
+        syncTopicsNow()
+        if (periodicUpdatesEnabled.value) {
+            runCatching { RoomeeUpdatesWorker.schedulePeriodicUpdates(getApplication()) }
+        }
+        FcmPushManager.syncTokenAsync(getApplication(), _currentUserEmail.value) { token ->
+            val email = _currentUserEmail.value?.trim()?.lowercase()
+            if (!email.isNullOrBlank()) {
+                viewModelScope.launch {
+                    runCatching { repository.updateUserFcmToken(email, token) }
+                }
+            }
+        }
+    }
+
+    fun sendTestMobilePush() {
+        val notif = AppNotification(
+            id = "test_push_${System.currentTimeMillis()}",
+            title = "Roomee Mobile Push Ready",
+            message = "You will receive mobile notifications for booking confirmations, new rooms, messages, and regular updates.",
+            category = NotificationCategory.REGULAR_UPDATE,
+            targetType = NotificationTargetType.NONE,
+            timestamp = System.currentTimeMillis()
+        )
+        pushNotification(notif, dispatchSystemAlert = true)
+    }
+
     fun setBookingAlertsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesStore.setBookingAlertsEnabled(enabled)
+            syncTopicsNow()
+        }
+    }
+
+    fun setNewListingAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setNewListingAlertsEnabled(enabled)
+            syncTopicsNow()
+        }
+    }
+
+    fun setMessageAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setMessageAlertsEnabled(enabled)
+            syncTopicsNow()
+        }
+    }
+
+    fun setPeriodicUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesStore.setPeriodicUpdatesEnabled(enabled)
+            syncTopicsNow()
+            runCatching {
+                val ctx = getApplication<Application>()
+                if (enabled) {
+                    RoomeeUpdatesWorker.schedulePeriodicUpdates(ctx)
+                } else {
+                    RoomeeUpdatesWorker.cancelPeriodicUpdates(ctx)
+                }
+            }
         }
     }
 
@@ -224,15 +322,29 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
     }
 
-    fun loginWithGoogleToken(idToken: String) {
-        if (!requireInternet("sign in")) return
+    fun loginWithGoogleToken(idToken: String, onComplete: () -> Unit = {}) {
+        if (!requireInternet("sign in")) {
+            onComplete()
+            return
+        }
         authProvider.signInWithGoogleToken(
             idToken = idToken,
             onSuccess = { session ->
-                _currentUserEmail.value = session.email
+                if (!session.isEmailVerified) {
+                    showToast("Google account email must be verified.", Toast.LENGTH_LONG)
+                    authProvider.signOut()
+                    _currentUserEmail.value = null
+                    _currentUserDisplayName.value = null
+                    onComplete()
+                    return@signInWithGoogleToken
+                }
+                _currentUserDisplayName.value = session.displayName?.trim()?.takeIf { it.isNotBlank() }
+                _currentUserEmail.value = session.email.trim().lowercase()
+                onComplete()
             },
             onFailure = { e ->
-                showToast("Login failed: ${e.localizedMessage ?: "Unknown error"}")
+                showToast("Google sign-in failed: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG)
+                onComplete()
             }
         )
     }
@@ -247,33 +359,15 @@ class RoomeeViewModel @JvmOverloads constructor(
             email = cleanEmail,
             pass = pass,
             onSuccess = { session ->
-                if (!session.isEmailVerified && session.email != "subham@roomee.com") {
+                if (!session.isEmailVerified) {
                     showToast("Please verify your email before signing in.", Toast.LENGTH_LONG)
                     authProvider.signOut()
                     _currentUserEmail.value = null
+                    _currentUserDisplayName.value = null
                     onComplete()
                     return@signInWithEmail
                 }
-
-                if (session.email == "subham@roomee.com") {
-                    val profile = UserProfile(
-                        email = "subham@roomee.com",
-                        name = "Subham",
-                        phone = "",
-                        role = "Admin",
-                        bio = "System Administrator"
-                    )
-                    viewModelScope.launch {
-                        try {
-                            repository.saveUserProfile(profile)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            handleFirestoreError(e, OperationType.WRITE, "users/${session.email}")
-                        }
-                    }
-                }
-                _currentUserEmail.value = session.email
+                _currentUserEmail.value = session.email.trim().lowercase()
                 onComplete()
             },
             onFailure = { e ->
@@ -292,7 +386,7 @@ class RoomeeViewModel @JvmOverloads constructor(
         authProvider.registerWithEmail(
             email = cleanEmail,
             pass = pass,
-            onSuccess = { session, verificationSent, verificationError ->
+            onSuccess = { _, verificationSent, verificationError ->
                 if (verificationSent) {
                     showToast(
                         "Registration successful! Please check your email to verify your account.",
@@ -304,29 +398,9 @@ class RoomeeViewModel @JvmOverloads constructor(
                         Toast.LENGTH_LONG
                     )
                 }
-
-                if (session.email == "subham@roomee.com") {
-                    val profile = UserProfile(
-                        email = "subham@roomee.com",
-                        name = "Subham",
-                        phone = "",
-                        role = "Admin",
-                        bio = "System Administrator"
-                    )
-                    viewModelScope.launch {
-                        try {
-                            repository.saveUserProfile(profile)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            handleFirestoreError(e, OperationType.WRITE, "users/${session.email}")
-                        }
-                    }
-                    _currentUserEmail.value = session.email
-                } else {
-                    authProvider.signOut()
-                    _currentUserEmail.value = null
-                }
+                authProvider.signOut()
+                _currentUserEmail.value = null
+                _currentUserDisplayName.value = null
                 onComplete()
             },
             onFailure = { e ->
@@ -360,11 +434,13 @@ class RoomeeViewModel @JvmOverloads constructor(
                     return@launch
                 }
                 val safeRole = when {
-                    cleanEmail == "subham@roomee.com" -> "Admin"
                     isCurrentUserAdmin() && profile.role in listOf("Room Finder", "Room Lister", "Admin") -> profile.role
                     profile.role in listOf("Room Finder", "Room Lister") -> profile.role
                     else -> "Room Finder"
                 }
+                val preservedToken = profile.fcmToken
+                    .ifBlank { currentUserProfile.value?.fcmToken.orEmpty() }
+                    .ifBlank { preferencesStore.fcmToken.value }
                 val finalProfile = profile.copy(
                     email = cleanEmail,
                     name = profile.name.trim().take(120),
@@ -372,7 +448,8 @@ class RoomeeViewModel @JvmOverloads constructor(
                     role = safeRole,
                     bio = profile.bio.trim().take(500),
                     gender = profile.gender.trim().take(30),
-                    universityOrWorkplace = profile.universityOrWorkplace.trim().take(150)
+                    universityOrWorkplace = profile.universityOrWorkplace.trim().take(150),
+                    fcmToken = preservedToken
                 )
                 repository.saveUserProfile(finalProfile)
                 if (cleanEmail == activeEmail) {
@@ -390,13 +467,31 @@ class RoomeeViewModel @JvmOverloads constructor(
     }
 
     fun logout() {
+        val outgoingEmail = _currentUserEmail.value?.trim()?.lowercase()
+        _currentUserEmail.value = null
+        _currentUserDisplayName.value = null
+        _userRole.value = null
+        _eventNotifications.value = emptyList()
         try {
             authProvider.signOut()
         } catch (e: Exception) {
             Log.e("RoomeeViewModel", "Sign out error", e)
         }
-        _currentUserEmail.value = null
-        _userRole.value = null
+
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                if (!outgoingEmail.isNullOrBlank()) {
+                    runCatching { repository.clearUserFcmToken(outgoingEmail) }
+                }
+                runCatching { preferencesStore.clearAccountSessionData() }
+                try {
+                    CredentialManager.create(getApplication())
+                        .clearCredentialState(ClearCredentialStateRequest())
+                } catch (e: Exception) {
+                    Log.w("Auth", "Failed to clear credential state")
+                }
+            }
+        }
     }
 
     private val _filterState = MutableStateFlow(FilterState())
@@ -474,6 +569,295 @@ class RoomeeViewModel @JvmOverloads constructor(
         initialValue = emptyList()
     )
 
+    val allListingsRaw: StateFlow<List<PropertyListing>> = repository.allListings
+        .catch { e ->
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.LIST, "listings")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private data class ScopedRequestsSnapshot(
+        val email: String?,
+        val role: String?,
+        val requests: List<VisitRequest>
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val scopedVisitRequestsFlow: Flow<ScopedRequestsSnapshot> = combine(
+        _currentUserEmail,
+        currentUserProfile
+    ) { email, profile ->
+        email?.trim()?.lowercase() to profile?.role
+    }.flatMapLatest { (email, role) ->
+        if (email.isNullOrBlank()) {
+            flowOf(ScopedRequestsSnapshot(null, null, emptyList()))
+        } else {
+            val baseFlow = when (role) {
+                "Admin" -> repository.allVisitRequests
+                "Room Lister" -> combine(
+                    repository.getVisitRequestsByRequester(email),
+                    repository.getVisitRequestsByOwner(email)
+                ) { byRequester, byOwner ->
+                    (byRequester + byOwner).distinctBy {
+                        it.id.ifBlank { "${it.propertyId}_${it.requesterEmail}_${it.date}_${it.bookingType}" }
+                    }
+                }
+                else -> repository.getVisitRequestsByRequester(email)
+            }
+            baseFlow.map { list -> ScopedRequestsSnapshot(email, role, list) }
+        }
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        handleFirestoreError(e, OperationType.LIST, "visit_requests")
+        emit(ScopedRequestsSnapshot(_currentUserEmail.value?.trim()?.lowercase(), null, emptyList()))
+    }
+
+    val visitRequests: StateFlow<List<VisitRequest>> = scopedVisitRequestsFlow
+        .map { snapshot ->
+            snapshot.requests.sortedWith(
+                compareByDescending<VisitRequest> { it.createdAt }
+                    .thenBy { if (it.status == "Pending") 0 else 1 }
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val pendingBookingsCount: StateFlow<Int> = visitRequests
+        .combine(_currentUserEmail) { list, email ->
+            if (email.isNullOrBlank()) 0 else list.count { it.status.equals("Pending", ignoreCase = true) }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    private val _eventNotifications = MutableStateFlow(
+        NotificationJsonCodec.decode(preferencesStore.storedNotificationsJson.value)
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val announcements: StateFlow<List<PlatformAnnouncement>> = _currentUserEmail
+        .flatMapLatest { repository.allAnnouncements }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            val fsError = e as? FirebaseFirestoreException
+            if (fsError?.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                handleFirestoreError(e, OperationType.LIST, "announcements")
+            }
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val notifications: StateFlow<List<AppNotification>> = combine(
+        _eventNotifications,
+        announcements,
+        preferencesStore.readNotificationIds,
+        preferencesStore.dismissedNotificationIds
+    ) { events, announcementList, readIds, dismissedIds ->
+        val announcementNotifs = announcementList
+            .filter { it.title.isNotBlank() }
+            .map { ann ->
+                AppNotification(
+                    id = "ann_${ann.id.ifBlank { ann.createdAt.toString() }}",
+                    title = ann.title,
+                    message = ann.message,
+                    category = NotificationCategory.REGULAR_UPDATE,
+                    targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
+                    targetId = ann.targetPropertyId,
+                    timestamp = ann.createdAt,
+                    isRead = false
+                )
+            }
+
+        (events + announcementNotifs)
+            .filter { it.id !in dismissedIds }
+            .distinctBy { it.id }
+            .map { it.copy(isRead = it.isRead || it.id in readIds) }
+            .sortedByDescending { it.timestamp }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val unreadNotificationsCount: StateFlow<Int> = notifications
+        .map { list -> list.count { !it.isRead } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    private fun isAlertEnabledForCategory(category: NotificationCategory): Boolean = when (category) {
+        NotificationCategory.BOOKING_CONFIRMATION -> bookingAlertsEnabled.value
+        NotificationCategory.NEW_LISTING -> newListingAlertsEnabled.value
+        NotificationCategory.MESSAGE -> messageAlertsEnabled.value
+        NotificationCategory.REGULAR_UPDATE -> periodicUpdatesEnabled.value
+    }
+
+    private fun pushNotification(notification: AppNotification, dispatchSystemAlert: Boolean) {
+        if (notification.id in preferencesStore.dismissedNotificationIds.value) return
+        var inserted = false
+        _eventNotifications.update { current ->
+            if (current.any { it.id == notification.id }) {
+                current
+            } else {
+                inserted = true
+                (listOf(notification) + current)
+                    .sortedByDescending { it.timestamp }
+                    .take(50)
+            }
+        }
+        if (inserted) {
+            viewModelScope.launch {
+                preferencesStore.saveNotificationsJson(NotificationJsonCodec.encode(_eventNotifications.value))
+            }
+            if (dispatchSystemAlert && isAlertEnabledForCategory(notification.category)) {
+                systemNotifier.notify(notification)
+            }
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        if (id.isBlank()) return
+        _eventNotifications.update { list ->
+            list.map { if (it.id == id) it.copy(isRead = true) else it }
+        }
+        viewModelScope.launch {
+            preferencesStore.markNotificationRead(id)
+            preferencesStore.saveNotificationsJson(NotificationJsonCodec.encode(_eventNotifications.value))
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val currentIds = notifications.value.map { it.id }
+        _eventNotifications.update { list -> list.map { it.copy(isRead = true) } }
+        viewModelScope.launch {
+            preferencesStore.markNotificationsRead(currentIds)
+            preferencesStore.saveNotificationsJson(NotificationJsonCodec.encode(_eventNotifications.value))
+        }
+    }
+
+    fun clearNotifications() {
+        val ids = notifications.value.map { it.id }
+        _eventNotifications.value = emptyList()
+        viewModelScope.launch {
+            preferencesStore.clearAllNotifications(ids)
+        }
+    }
+
+    fun refreshUpdatesDigest(force: Boolean = true) {
+        if (!force && !periodicUpdatesEnabled.value) return
+        val now = System.currentTimeMillis()
+        val lastTs = preferencesStore.lastDigestTimestamp.value
+        if (!force && lastTs > 0L && (now - lastTs) < RoomeeUpdatesDigestEngine.DIGEST_INTERVAL_MS) {
+            return
+        }
+        viewModelScope.launch {
+            if (force && networkMonitor.checkConnectivityNow()) {
+                runCatching { repository.refreshListings() }
+            }
+            val digest = RoomeeUpdatesDigestEngine.buildDigestNotification(
+                listings = allListingsRaw.value,
+                visitRequests = visitRequests.value,
+                announcements = announcements.value,
+                userEmail = _currentUserEmail.value,
+                nowMs = now
+            )
+            if (digest != null) {
+                val finalDigest = if (force) {
+                    digest.copy(id = "digest_manual_$now")
+                } else {
+                    digest
+                }
+                pushNotification(finalDigest, dispatchSystemAlert = periodicUpdatesEnabled.value)
+            }
+            preferencesStore.setLastDigestTimestamp(now)
+        }
+    }
+
+    fun publishAnnouncement(
+        title: String,
+        message: String,
+        category: String = "Update",
+        targetPropertyId: String = "",
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!requireInternet("publish announcement")) {
+            onComplete(false)
+            return
+        }
+        if (!isCurrentUserAdmin()) {
+            showToast("Unauthorized: Admin privileges required")
+            onComplete(false)
+            return
+        }
+        val cleanTitle = title.trim().take(150)
+        val cleanMessage = message.trim().take(600)
+        if (cleanTitle.isBlank() || cleanMessage.isBlank()) {
+            showToast("Please enter both an update title and message")
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val announcement = PlatformAnnouncement(
+                    title = cleanTitle,
+                    message = cleanMessage,
+                    category = category.trim().ifBlank { "Update" }.take(40),
+                    targetPropertyId = targetPropertyId.trim().take(128),
+                    createdAt = System.currentTimeMillis(),
+                    createdBy = _currentUserEmail.value?.trim()?.lowercase().orEmpty()
+                )
+                repository.insertAnnouncement(announcement)
+                showToast("Update published to all users!")
+                onComplete(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fsErr = e as? FirebaseFirestoreException
+                if (fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    showToast(
+                        "Publish the updated firestore.rules (announcements) in Firebase Console first.",
+                        Toast.LENGTH_LONG
+                    )
+                } else {
+                    handleFirestoreError(e, OperationType.CREATE, "announcements")
+                    showToast("Failed to publish update: ${e.localizedMessage ?: "Unknown error"}")
+                }
+                onComplete(false)
+            }
+        }
+    }
+
+    fun deleteAnnouncement(id: String) {
+        if (!requireInternet("delete announcement")) return
+        if (!isCurrentUserAdmin() || id.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.deleteAnnouncement(id)
+                showToast("Announcement removed")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.DELETE, "announcements/$id")
+            }
+        }
+    }
+
     init {
         try {
             authProvider.addAuthStateListener(authListener)
@@ -483,6 +867,258 @@ class RoomeeViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             currentUserProfile.collect { profile ->
                 _userRole.value = profile?.role
+            }
+        }
+
+        viewModelScope.launch {
+            var lastSyncedEmail: String? = null
+            _currentUserEmail.collect { email ->
+                val clean = email?.trim()?.lowercase()
+                if (!clean.isNullOrBlank() && clean != lastSyncedEmail) {
+                    lastSyncedEmail = clean
+                    syncPushRegistrations()
+                }
+            }
+        }
+
+        // 1. Live New Listings & Verification Updates detector
+        viewModelScope.launch {
+            var baselineReady = false
+            val knownListingIds = mutableSetOf<String>()
+            val knownVerifiedIds = mutableSetOf<String>()
+            var digestEvaluatedOnStartup = false
+
+            repository.allListings
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    handleFirestoreError(e, OperationType.LIST, "listings")
+                }
+                .collect { listings ->
+                    if (!baselineReady) {
+                        listings.forEach { listing ->
+                            if (listing.id.isNotBlank()) {
+                                knownListingIds.add(listing.id)
+                                if (listing.isVerified) knownVerifiedIds.add(listing.id)
+                            }
+                        }
+                        baselineReady = true
+                        if (!digestEvaluatedOnStartup && listings.isNotEmpty()) {
+                            digestEvaluatedOnStartup = true
+                            refreshUpdatesDigest(force = false)
+                        }
+                    } else {
+                        val now = System.currentTimeMillis()
+                        listings.forEach { listing ->
+                            val id = listing.id
+                            if (id.isNotBlank() && id !in knownListingIds) {
+                                knownListingIds.add(id)
+                                if (listing.isVerified) knownVerifiedIds.add(id)
+                                pushNotification(
+                                    AppNotification(
+                                        id = "listing_new_$id",
+                                        title = "New Stay in ${listing.locality}",
+                                        message = "${listing.title} • ₹${listing.rentPerMonth}/mo • ${normalizeRoomTypeDisplay(listing.roomType)}",
+                                        category = NotificationCategory.NEW_LISTING,
+                                        targetType = NotificationTargetType.PROPERTY,
+                                        targetId = id,
+                                        timestamp = now
+                                    ),
+                                    dispatchSystemAlert = newListingAlertsEnabled.value
+                                )
+                            } else if (id.isNotBlank() && listing.isVerified && id !in knownVerifiedIds) {
+                                knownVerifiedIds.add(id)
+                                pushNotification(
+                                    AppNotification(
+                                        id = "listing_verified_$id",
+                                        title = "Verified Stay Available",
+                                        message = "${listing.title} in ${listing.locality} is now Roomee Verified.",
+                                        category = NotificationCategory.NEW_LISTING,
+                                        targetType = NotificationTargetType.PROPERTY,
+                                        targetId = id,
+                                        timestamp = now
+                                    ),
+                                    dispatchSystemAlert = newListingAlertsEnabled.value
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+
+        // 2. Live Booking Confirmations & Request Updates detector
+        viewModelScope.launch {
+            var baselineKey: String? = null
+            val knownRequestStatuses = mutableMapOf<String, String>()
+
+            scopedVisitRequestsFlow.collect { snapshot ->
+                val cleanEmail = snapshot.email
+                if (cleanEmail.isNullOrBlank()) {
+                    baselineKey = null
+                    knownRequestStatuses.clear()
+                    return@collect
+                }
+                val requests = snapshot.requests
+                val nextKey = "${cleanEmail}|${snapshot.role.orEmpty()}"
+                if (baselineKey != nextKey) {
+                    knownRequestStatuses.clear()
+                    requests.forEach { req ->
+                        if (req.id.isNotBlank()) {
+                            knownRequestStatuses[req.id] = req.status
+                        }
+                    }
+                    baselineKey = nextKey
+                } else {
+                    val now = System.currentTimeMillis()
+                    requests.forEach { req ->
+                        if (req.id.isBlank()) return@forEach
+                        val prevStatus = knownRequestStatuses[req.id]
+                        if (prevStatus == null) {
+                            knownRequestStatuses[req.id] = req.status
+                            val isIncomingForHost = req.ownerEmail.equals(cleanEmail, ignoreCase = true) &&
+                                !req.requesterEmail.equals(cleanEmail, ignoreCase = true)
+                            val title = if (isIncomingForHost) {
+                                "New ${req.bookingType} Request"
+                            } else {
+                                "${req.bookingType} Submitted"
+                            }
+                            val body = if (isIncomingForHost) {
+                                "${req.requesterName.ifBlank { req.requesterEmail }} requested ${req.propertyTitle} (${req.date})."
+                            } else {
+                                "Sent for ${req.propertyTitle} (${req.date}).${if (req.bookingCode.isNotBlank()) " Code: ${req.bookingCode}" else ""}"
+                            }
+                            pushNotification(
+                                AppNotification(
+                                    id = "booking_new_${req.id}_${req.status}",
+                                    title = title,
+                                    message = body,
+                                    category = NotificationCategory.BOOKING_CONFIRMATION,
+                                    targetType = NotificationTargetType.BOOKINGS,
+                                    targetId = req.propertyId,
+                                    timestamp = now
+                                ),
+                                dispatchSystemAlert = bookingAlertsEnabled.value
+                            )
+                        } else if (!prevStatus.equals(req.status, ignoreCase = true)) {
+                            knownRequestStatuses[req.id] = req.status
+                            val (title, body) = when (req.status) {
+                                "Accepted" -> "${req.bookingType} Confirmed!" to
+                                    "${req.propertyTitle} (${req.date}${if (req.timeSlot.isNotBlank()) ", ${req.timeSlot}" else ""}) is confirmed.${if (req.bookingCode.isNotBlank()) " Code: ${req.bookingCode}" else ""}"
+                                "Rejected" -> "${req.bookingType} Declined" to
+                                    "Request for ${req.propertyTitle} (${req.date}) was declined.${if (req.hostResponseNote.isNotBlank()) " Note: ${req.hostResponseNote}" else ""}"
+                                "Cancelled" -> "Booking Cancelled" to
+                                    "Request for ${req.propertyTitle} (${req.date}) was cancelled."
+                                else -> "${req.bookingType} Updated" to
+                                    "${req.propertyTitle} status changed to ${req.status}."
+                            }
+                            pushNotification(
+                                AppNotification(
+                                    id = "booking_status_${req.id}_${req.status}_${req.updatedAt}",
+                                    title = title,
+                                    message = body,
+                                    category = NotificationCategory.BOOKING_CONFIRMATION,
+                                    targetType = NotificationTargetType.BOOKINGS,
+                                    targetId = req.propertyId,
+                                    timestamp = now
+                                ),
+                                dispatchSystemAlert = bookingAlertsEnabled.value
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Live Incoming Chat Messages detector
+        viewModelScope.launch {
+            var baselineEmail: String? = null
+            val knownMessageIds = mutableSetOf<String>()
+
+            @OptIn(ExperimentalCoroutinesApi::class)
+            _currentUserEmail.flatMapLatest { email ->
+                if (email.isNullOrBlank()) {
+                    flowOf(null to emptyList<ChatMessage>())
+                } else {
+                    repository.observeIncomingMessages(email)
+                        .catch { e ->
+                            if (e is CancellationException) throw e
+                            handleFirestoreError(e, OperationType.LIST, "messages")
+                            emit(emptyList())
+                        }
+                        .map { email to it }
+                }
+            }.collect { (email, messages) ->
+                val cleanEmail = email?.trim()?.lowercase()
+                if (cleanEmail.isNullOrBlank()) {
+                    baselineEmail = null
+                    knownMessageIds.clear()
+                    return@collect
+                }
+                if (baselineEmail != cleanEmail) {
+                    knownMessageIds.clear()
+                    messages.forEach { msg ->
+                        val msgKey = msg.id.ifBlank { "${msg.propertyId}_${msg.senderEmail}_${msg.timestamp}" }
+                        knownMessageIds.add(msgKey)
+                    }
+                    baselineEmail = cleanEmail
+                } else {
+                    messages.forEach { msg ->
+                        val msgKey = msg.id.ifBlank { "${msg.propertyId}_${msg.senderEmail}_${msg.timestamp}" }
+                        if (msgKey !in knownMessageIds) {
+                            knownMessageIds.add(msgKey)
+                            if (!msg.senderEmail.equals(cleanEmail, ignoreCase = true)) {
+                                val propTitle = allListingsRaw.value.find { it.id == msg.propertyId }?.title ?: "Roomee Stay"
+                                val senderRoleLabel = if (msg.senderEmail.equals(msg.finderEmail, ignoreCase = true)) "Finder" else "Host"
+                                pushNotification(
+                                    AppNotification(
+                                        id = "msg_$msgKey",
+                                        title = "New Message ($senderRoleLabel) • $propTitle",
+                                        message = msg.text,
+                                        category = NotificationCategory.MESSAGE,
+                                        targetType = NotificationTargetType.CHAT,
+                                        targetId = msg.propertyId,
+                                        finderEmail = msg.finderEmail,
+                                        timestamp = msg.timestamp.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                    ),
+                                    dispatchSystemAlert = messageAlertsEnabled.value
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Admin Announcements system alert detector
+        viewModelScope.launch {
+            var baselineReady = false
+            val knownAnnouncementIds = mutableSetOf<String>()
+
+            announcements.collect { list ->
+                if (!baselineReady) {
+                    list.forEach { ann ->
+                        if (ann.id.isNotBlank()) knownAnnouncementIds.add(ann.id)
+                    }
+                    baselineReady = true
+                } else {
+                    list.forEach { ann ->
+                        if (ann.id.isNotBlank() && ann.id !in knownAnnouncementIds) {
+                            knownAnnouncementIds.add(ann.id)
+                            if (periodicUpdatesEnabled.value) {
+                                systemNotifier.notify(
+                                    AppNotification(
+                                        id = "ann_${ann.id}",
+                                        title = ann.title,
+                                        message = ann.message,
+                                        category = NotificationCategory.REGULAR_UPDATE,
+                                        targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
+                                        targetId = ann.targetPropertyId,
+                                        timestamp = ann.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -523,16 +1159,69 @@ class RoomeeViewModel @JvmOverloads constructor(
         _listingsPageLimit.value = DEFAULT_PAGE_SIZE
     }
 
+    private fun sanitizeHttpsUrl(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.startsWith("https://", ignoreCase = true) && !trimmed.contains(" ")) {
+            trimmed.take(1000)
+        } else {
+            ""
+        }
+    }
+
+    private fun sanitizeHttpsUrlCsv(raw: String): String {
+        return raw.split(",")
+            .map { sanitizeHttpsUrl(it) }
+            .filter { it.isNotBlank() }
+            .joinToString(",")
+            .take(5000)
+    }
+
+    private fun hasValidImageMagicBytes(header: ByteArray, length: Int): Boolean {
+        if (length < 4) return false
+        val isJpeg = header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+        val isPng = length >= 8 &&
+            header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+        val isGif = header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == '8'.code.toByte()
+        val isBmp = header[0] == 'B'.code.toByte() && header[1] == 'M'.code.toByte()
+        val isWebp = length >= 12 &&
+            header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        val isHeifOrAvif = length >= 8 &&
+            header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        return isJpeg || isPng || isGif || isBmp || isWebp || isHeifOrAvif
+    }
+
     private fun readCompressedImageBytes(context: Context, uri: Uri): ByteArray? {
         return try {
+            val mimeType = context.contentResolver.getType(uri)?.trim()?.lowercase()
+            if (mimeType != null && !mimeType.startsWith("image/")) {
+                return null
+            }
+            val header = ByteArray(12)
+            val headerLen = context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.read(header)
+            } ?: -1
+            if (!hasValidImageMagicBytes(header, headerLen)) {
+                return null
+            }
+
             val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, boundsOptions)
             }
-            val maxDim = 1600
-            var sampleSize = 1
             val width = boundsOptions.outWidth
             val height = boundsOptions.outHeight
+            if (width <= 0 || height <= 0) {
+                return null
+            }
+
+            val maxDim = 1600
+            var sampleSize = 1
             if (width > maxDim || height > maxDim) {
                 val halfW = width / 2
                 val halfH = height / 2
@@ -544,15 +1233,13 @@ class RoomeeViewModel @JvmOverloads constructor(
             val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOptions)
-            }
-            if (bitmap != null) {
-                val out = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                bitmap.recycle()
-                out.toByteArray()
-            } else {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }
+            } ?: return null
+
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            bitmap.recycle()
+            val compressed = out.toByteArray()
+            if (compressed.isEmpty() || compressed.size > 5 * 1024 * 1024) null else compressed
         } catch (e: OutOfMemoryError) {
             Log.e("Upload", "OOM reading image", e)
             null
@@ -572,9 +1259,10 @@ class RoomeeViewModel @JvmOverloads constructor(
             onComplete(false)
             return
         }
-        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
-        if (activeEmail.isNullOrBlank()) {
-            showToast("Please sign in to publish a listing", Toast.LENGTH_LONG)
+        val session = authProvider.currentVerifiedUser()
+        val activeEmail = (session?.email ?: _currentUserEmail.value)?.trim()?.lowercase()
+        if (session == null || !session.isEmailVerified || activeEmail.isNullOrBlank()) {
+            showToast("Please sign in with a verified account to publish a listing", Toast.LENGTH_LONG)
             onComplete(false)
             return
         }
@@ -588,16 +1276,23 @@ class RoomeeViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             var completedSuccessfully = false
             try {
+                val safeLat = listing.lat.takeIf { !it.isNaN() && it in -90.0..90.0 } ?: 23.9935
+                val safeLng = listing.lng.takeIf { !it.isNaN() && it in -180.0..180.0 } ?: 85.3585
                 val sanitizedListing = listing.copy(
                     title = listing.title.trim().take(150),
                     description = listing.description.trim().take(2000),
                     locality = listing.locality.trim().take(120),
-                    rentPerMonth = listing.rentPerMonth.coerceAtLeast(0),
-                    deposit = listing.deposit.coerceAtLeast(0),
-                    roomsAvailable = listing.roomsAvailable.coerceAtLeast(1),
+                    rentPerMonth = listing.rentPerMonth.coerceIn(1, 1_000_000),
+                    deposit = listing.deposit.coerceIn(0, 5_000_000),
+                    roomsAvailable = listing.roomsAvailable.coerceIn(1, 500),
                     ownerName = listing.ownerName.trim().take(120),
-                    ownerPhone = listing.ownerPhone.trim().take(30),
+                    // Do not expose host phone numbers in publicly-readable listings documents
+                    ownerPhone = "",
                     ownerEmail = activeEmail,
+                    lat = safeLat,
+                    lng = safeLng,
+                    imageUrl = sanitizeHttpsUrl(listing.imageUrl),
+                    imageUrls = sanitizeHttpsUrlCsv(listing.imageUrls),
                     isVerified = if (isCurrentUserAdmin()) listing.isVerified else false
                 )
 
@@ -616,7 +1311,8 @@ class RoomeeViewModel @JvmOverloads constructor(
                         if (bytes != null && bytes.isNotEmpty()) {
                             val result = imageUploader.uploadJpeg(bytes, "image_${UUID.randomUUID()}.jpg")
                             result.onSuccess { url ->
-                                uploadedUrls.add(url)
+                                val cleanUrl = sanitizeHttpsUrl(url)
+                                if (cleanUrl.isNotBlank()) uploadedUrls.add(cleanUrl) else uploadFailed = true
                             }.onFailure { err ->
                                 Log.e("Upload", "Failed to upload image", err)
                                 uploadFailed = true
@@ -648,58 +1344,30 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val visitRequests: StateFlow<List<VisitRequest>> = combine(
-        _currentUserEmail,
-        currentUserProfile
-    ) { email, profile ->
-        email to profile?.role
-    }.flatMapLatest { (email, role) ->
-        if (email.isNullOrBlank()) {
-            flowOf(emptyList())
-        } else {
-            when (role) {
-                "Admin" -> repository.allVisitRequests
-                "Room Lister" -> combine(
-                    repository.getVisitRequestsByRequester(email),
-                    repository.getVisitRequestsByOwner(email)
-                ) { byRequester, byOwner ->
-                    (byRequester + byOwner).distinctBy {
-                        it.id.ifBlank { "${it.propertyId}_${it.requesterEmail}_${it.date}_${it.bookingType}" }
-                    }
-                }
-                else -> repository.getVisitRequestsByRequester(email)
-            }
-        }
-    }.map { list ->
-        list.sortedWith(
-            compareByDescending<VisitRequest> { it.createdAt }
-                .thenBy { if (it.status == "Pending") 0 else 1 }
-        )
-    }.catch { e ->
-        if (e is CancellationException) throw e
-        handleFirestoreError(e, OperationType.LIST, "visit_requests")
-        emit(emptyList())
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val pendingBookingsCount: StateFlow<Int> = visitRequests
-        .combine(_currentUserEmail) { list, email ->
-            if (email.isNullOrBlank()) 0 else list.count { it.status.equals("Pending", ignoreCase = true) }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = 0
-        )
-
     private fun generateBookingCode(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val suffix = (1..5).map { chars.random() }.joinToString("")
         return "RM-$suffix"
+    }
+
+    private fun isPastBookingDate(dateStr: String): Boolean {
+        val formats = listOf("MMM dd, yyyy", "MMM d, yyyy", "yyyy-MM-dd")
+        val todayCal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        for (pattern in formats) {
+            val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply {
+                isLenient = false
+            }
+            val parsed = runCatching { sdf.parse(dateStr.trim()) }.getOrNull()
+            if (parsed != null) {
+                return parsed.time < todayCal.timeInMillis
+            }
+        }
+        return false
     }
 
     fun submitVisitRequest(
@@ -721,12 +1389,12 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
         val session = authProvider.currentVerifiedUser()
         val email = (session?.email ?: _currentUserEmail.value)?.trim()?.lowercase()
-        if (email.isNullOrBlank()) {
-            showToast("Please sign in to submit a request")
+        if (session == null || !session.isEmailVerified || email.isNullOrBlank()) {
+            showToast("Please sign in with a verified account to submit a request")
             onResult(false, null)
             return
         }
-        if (propertyId.isBlank()) {
+        if (propertyId.isBlank() || propertyId.contains("/")) {
             showToast("Invalid property selected")
             onResult(false, null)
             return
@@ -739,6 +1407,16 @@ class RoomeeViewModel @JvmOverloads constructor(
             else -> "Schedule Visit"
         }
         val safeRooms = roomsRequested.coerceIn(1, 20)
+
+        val resolvedOwnerEmail = (listing?.ownerEmail?.takeIf { it.isNotBlank() } ?: ownerEmail)
+            .trim()
+            .lowercase()
+            .take(254)
+        if (resolvedOwnerEmail.isNotBlank() && resolvedOwnerEmail == email) {
+            showToast("Hosts cannot submit booking requests for their own listing", Toast.LENGTH_LONG)
+            onResult(false, null)
+            return
+        }
 
         if (normalizedType == "Book Room" && listing != null && listing.roomsAvailable < safeRooms) {
             val availMsg = if (listing.roomsAvailable <= 0) {
@@ -755,6 +1433,11 @@ class RoomeeViewModel @JvmOverloads constructor(
         val safeDate = date.trim().take(60)
         if (safeDate.isBlank()) {
             showToast("Please select a date")
+            onResult(false, null)
+            return
+        }
+        if (isPastBookingDate(safeDate)) {
+            showToast("Please select today or a future date", Toast.LENGTH_LONG)
             onResult(false, null)
             return
         }
@@ -777,71 +1460,62 @@ class RoomeeViewModel @JvmOverloads constructor(
         val safeTimeSlot = timeSlot.trim().take(60)
         val name = (profile?.name?.trim()?.ifBlank { email } ?: email).take(120)
         val phone = contactPhone.trim().ifBlank { profile?.phone?.trim() ?: "" }.take(30)
-        val resolvedOwnerEmail = ownerEmail.ifBlank { listing?.ownerEmail ?: "" }.trim().lowercase().take(254)
-        val uid = session?.uid ?: ""
+        val uid = session.uid
         val now = System.currentTimeMillis()
         val bookingCode = generateBookingCode()
 
-        val request = VisitRequest(
-            propertyId = propertyId.trim().take(128),
-            propertyTitle = safeTitle,
-            locality = (listing?.locality ?: "").trim().take(120),
-            propertyImageUrl = (listing?.imageUrl ?: "").trim().take(1000),
-            bookingType = normalizedType,
-            date = safeDate,
-            timeSlot = safeTimeSlot,
-            roomsRequested = safeRooms,
-            stayDurationMonths = stayDurationMonths.coerceIn(1, 36),
-            monthlyRent = (listing?.rentPerMonth ?: 0).coerceAtLeast(0),
-            securityDeposit = (listing?.deposit ?: 0).coerceAtLeast(0),
-            notes = notes.trim().take(500),
-            hostResponseNote = "",
-            bookingCode = bookingCode,
-            createdAt = now,
-            updatedAt = now,
-            status = "Pending",
-            requesterEmail = email,
-            requesterName = name,
-            requesterPhone = phone,
-            requesterUid = uid,
-            ownerEmail = resolvedOwnerEmail
-        )
-
         viewModelScope.launch {
             try {
+                val authoritativeListing = listing ?: repository.getListingById(propertyId)
+                if (authoritativeListing == null) {
+                    showToast("Selected property is no longer available", Toast.LENGTH_LONG)
+                    onResult(false, null)
+                    return@launch
+                }
+                val authoritativeOwner = authoritativeListing.ownerEmail.trim().lowercase().take(254)
+                if (authoritativeOwner == email) {
+                    showToast("Hosts cannot submit booking requests for their own listing", Toast.LENGTH_LONG)
+                    onResult(false, null)
+                    return@launch
+                }
+                if (normalizedType == "Book Room" && authoritativeListing.roomsAvailable < safeRooms) {
+                    showToast("Only ${authoritativeListing.roomsAvailable} room(s) available.", Toast.LENGTH_LONG)
+                    onResult(false, null)
+                    return@launch
+                }
+
+                val request = VisitRequest(
+                    propertyId = propertyId.trim().take(128),
+                    propertyTitle = safeTitle.ifBlank { authoritativeListing.title.take(150) },
+                    locality = authoritativeListing.locality.trim().take(120),
+                    propertyImageUrl = sanitizeHttpsUrl(authoritativeListing.imageUrl),
+                    bookingType = normalizedType,
+                    date = safeDate,
+                    timeSlot = safeTimeSlot,
+                    roomsRequested = safeRooms,
+                    stayDurationMonths = stayDurationMonths.coerceIn(1, 36),
+                    monthlyRent = authoritativeListing.rentPerMonth.coerceAtLeast(0),
+                    securityDeposit = authoritativeListing.deposit.coerceAtLeast(0),
+                    notes = notes.trim().take(500),
+                    hostResponseNote = "",
+                    bookingCode = bookingCode,
+                    createdAt = now,
+                    updatedAt = now,
+                    status = "Pending",
+                    requesterEmail = email,
+                    requesterName = name,
+                    requesterPhone = phone,
+                    requesterUid = uid,
+                    ownerEmail = authoritativeOwner
+                )
                 repository.insertVisitRequest(request)
                 onResult(true, request)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Backward compatibility: if live Firestore rules haven't added 'Callback Request' yet,
-                // store cleanly as 'Schedule Visit' with [Callback Request] marker so the host still gets the phone & callback UI.
-                if (e is FirebaseFirestoreException &&
-                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED &&
-                    normalizedType == "Callback Request"
-                ) {
-                    try {
-                        val compatNote = buildString {
-                            append("[Callback Request")
-                            if (safeTimeSlot.isNotBlank()) append(" • ").append(safeTimeSlot)
-                            append("]")
-                            val trimmedNote = notes.trim()
-                            if (trimmedNote.isNotBlank()) append(" ").append(trimmedNote)
-                        }.take(500)
-                        val compatRequest = request.copy(
-                            bookingType = "Schedule Visit",
-                            notes = compatNote
-                        )
-                        repository.insertVisitRequest(compatRequest)
-                        onResult(true, compatRequest)
-                        return@launch
-                    } catch (compatErr: Exception) {
-                        handleFirestoreError(compatErr, OperationType.CREATE, "visit_requests")
-                    }
-                }
                 handleFirestoreError(e, OperationType.CREATE, "visit_requests")
                 val msg = if (e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    "Permission denied by Firestore rules. Please update visit_requests rules in Firebase Console."
+                    "Permission denied by Firestore rules."
                 } else {
                     "Failed to send request: ${e.localizedMessage ?: "Unknown error"}"
                 }
@@ -946,18 +1620,6 @@ class RoomeeViewModel @JvmOverloads constructor(
             }
         }
     }
-
-    val allListingsRaw: StateFlow<List<PropertyListing>> = repository.allListings
-        .catch { e ->
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.LIST, "listings")
-            emit(emptyList())
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val allUsers: StateFlow<List<UserProfile>> = currentUserProfile.flatMapLatest { profile ->
@@ -1115,7 +1777,6 @@ class RoomeeViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             try {
                 val safeRole = when {
-                    cleanEmail == "subham@roomee.com" -> "Admin"
                     isCurrentUserAdmin() && profile.role in listOf("Room Finder", "Room Lister", "Admin") -> profile.role
                     profile.role in listOf("Room Finder", "Room Lister") -> profile.role
                     else -> "Room Finder"
@@ -1206,8 +1867,9 @@ class RoomeeViewModel @JvmOverloads constructor(
 
     fun updateVisitStatus(id: String, status: String, hostResponseNote: String? = null) {
         if (!requireInternet("update booking status")) return
-        val activeEmail = _currentUserEmail.value?.trim()?.lowercase()
-        if (activeEmail.isNullOrBlank()) {
+        val session = authProvider.currentVerifiedUser()
+        val activeEmail = (session?.email ?: _currentUserEmail.value)?.trim()?.lowercase()
+        if (session == null || !session.isEmailVerified || activeEmail.isNullOrBlank()) {
             showToast("Please sign in to update booking status")
             return
         }
@@ -1216,37 +1878,47 @@ class RoomeeViewModel @JvmOverloads constructor(
         val isRequester = existingRequest?.requesterEmail?.equals(activeEmail, ignoreCase = true) == true
         val isOwner = existingRequest?.ownerEmail?.equals(activeEmail, ignoreCase = true) == true ||
             listing?.ownerEmail?.equals(activeEmail, ignoreCase = true) == true
+        val currentStatus = existingRequest?.status
 
-        val isAuthorized = when {
-            isCurrentUserAdmin() -> true
-            status == "Cancelled" -> isRequester
-            status in listOf("Accepted", "Rejected", "Pending") -> isOwner
+        val validTransition = when {
+            isCurrentUserAdmin() -> status in setOf("Pending", "Accepted", "Rejected", "Cancelled")
+            status == "Cancelled" -> isRequester && (currentStatus == null || currentStatus in setOf("Pending", "Accepted"))
+            status == "Accepted" -> isOwner && (currentStatus == null || currentStatus in setOf("Pending", "Accepted"))
+            status == "Rejected" -> isOwner && (currentStatus == null || currentStatus == "Pending")
             else -> false
         }
-        if (!isAuthorized) {
-            showToast("Unauthorized booking action")
+        if (!validTransition) {
+            showToast("Unauthorized or invalid booking transition")
             return
         }
 
         viewModelScope.launch {
             try {
-                repository.updateVisitRequestStatus(id, status, hostResponseNote)
-
-                if (
+                val handledAtomically = if (
                     status == "Accepted" &&
                     existingRequest != null &&
-                    existingRequest.status != "Accepted" &&
-                    existingRequest.bookingType == "Book Room" &&
-                    existingRequest.propertyId.isNotBlank()
+                    existingRequest.status == "Pending" &&
+                    existingRequest.bookingType == "Book Room"
                 ) {
-                    try {
+                    repository.acceptBookRoomTransaction(id, hostResponseNote)
+                } else {
+                    false
+                }
+
+                if (!handledAtomically) {
+                    repository.updateVisitRequestStatus(id, status, hostResponseNote)
+                    if (
+                        status == "Accepted" &&
+                        existingRequest != null &&
+                        existingRequest.status != "Accepted" &&
+                        existingRequest.bookingType == "Book Room" &&
+                        existingRequest.propertyId.isNotBlank()
+                    ) {
                         val targetListing = listing ?: repository.getListingById(existingRequest.propertyId)
                         if (targetListing != null && targetListing.roomsAvailable > 0) {
                             val updatedCount = (targetListing.roomsAvailable - existingRequest.roomsRequested).coerceAtLeast(0)
                             repository.updateListingRoomsAvailable(targetListing.id, updatedCount)
                         }
-                    } catch (e: Exception) {
-                        Log.w("RoomeeViewModel", "Room availability sync skipped: ${e.message}")
                     }
                 }
                 val feedback = when (status) {

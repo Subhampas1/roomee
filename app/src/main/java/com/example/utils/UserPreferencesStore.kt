@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -30,13 +31,31 @@ interface UserPreferencesStore {
     val themePreference: StateFlow<ThemePreference>
     val emailNotificationsEnabled: StateFlow<Boolean>
     val bookingAlertsEnabled: StateFlow<Boolean>
+    val newListingAlertsEnabled: StateFlow<Boolean>
+    val messageAlertsEnabled: StateFlow<Boolean>
+    val periodicUpdatesEnabled: StateFlow<Boolean>
+    val readNotificationIds: StateFlow<Set<String>>
+    val dismissedNotificationIds: StateFlow<Set<String>>
+    val lastDigestTimestamp: StateFlow<Long>
+    val storedNotificationsJson: StateFlow<String>
+    val fcmToken: StateFlow<String>
     val preferredLanguage: StateFlow<String>
 
     suspend fun toggleFavorite(propertyId: String)
     suspend fun setThemePreference(preference: ThemePreference)
     suspend fun setEmailNotificationsEnabled(enabled: Boolean)
     suspend fun setBookingAlertsEnabled(enabled: Boolean)
+    suspend fun setNewListingAlertsEnabled(enabled: Boolean)
+    suspend fun setMessageAlertsEnabled(enabled: Boolean)
+    suspend fun setPeriodicUpdatesEnabled(enabled: Boolean)
+    suspend fun markNotificationRead(id: String)
+    suspend fun markNotificationsRead(ids: Collection<String>)
+    suspend fun clearAllNotifications(ids: Collection<String>)
+    suspend fun setLastDigestTimestamp(timestamp: Long)
+    suspend fun saveNotificationsJson(json: String)
+    suspend fun setFcmToken(token: String)
     suspend fun setPreferredLanguage(language: String)
+    suspend fun clearAccountSessionData() {}
 }
 
 private val Context.roomeeDataStore: DataStore<Preferences> by preferencesDataStore(name = "roomee_user_prefs")
@@ -50,6 +69,14 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         val THEME = stringPreferencesKey("theme_preference")
         val EMAIL_NOTIFS = booleanPreferencesKey("email_notifications")
         val BOOKING_ALERTS = booleanPreferencesKey("booking_alerts")
+        val NEW_LISTING_ALERTS = booleanPreferencesKey("new_listing_alerts")
+        val MESSAGE_ALERTS = booleanPreferencesKey("message_alerts")
+        val PERIODIC_UPDATES = booleanPreferencesKey("periodic_updates")
+        val READ_NOTIF_IDS = stringSetPreferencesKey("read_notification_ids")
+        val DISMISSED_NOTIF_IDS = stringSetPreferencesKey("dismissed_notification_ids")
+        val LAST_DIGEST_TS = longPreferencesKey("last_digest_timestamp")
+        val STORED_NOTIFS_JSON = stringPreferencesKey("stored_notifications_json")
+        val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val LANGUAGE = stringPreferencesKey("preferred_language")
     }
 
@@ -79,6 +106,38 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
     override val bookingAlertsEnabled: StateFlow<Boolean> = safePrefs
         .map { it[Keys.BOOKING_ALERTS] ?: true }
         .stateIn(scope, SharingStarted.Eagerly, true)
+
+    override val newListingAlertsEnabled: StateFlow<Boolean> = safePrefs
+        .map { it[Keys.NEW_LISTING_ALERTS] ?: true }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    override val messageAlertsEnabled: StateFlow<Boolean> = safePrefs
+        .map { it[Keys.MESSAGE_ALERTS] ?: true }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    override val periodicUpdatesEnabled: StateFlow<Boolean> = safePrefs
+        .map { it[Keys.PERIODIC_UPDATES] ?: true }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
+    override val readNotificationIds: StateFlow<Set<String>> = safePrefs
+        .map { it[Keys.READ_NOTIF_IDS] ?: emptySet() }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    override val dismissedNotificationIds: StateFlow<Set<String>> = safePrefs
+        .map { it[Keys.DISMISSED_NOTIF_IDS] ?: emptySet() }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    override val lastDigestTimestamp: StateFlow<Long> = safePrefs
+        .map { it[Keys.LAST_DIGEST_TS] ?: 0L }
+        .stateIn(scope, SharingStarted.Eagerly, 0L)
+
+    override val storedNotificationsJson: StateFlow<String> = safePrefs
+        .map { it[Keys.STORED_NOTIFS_JSON] ?: "" }
+        .stateIn(scope, SharingStarted.Eagerly, "")
+
+    override val fcmToken: StateFlow<String> = safePrefs
+        .map { it[Keys.FCM_TOKEN] ?: "" }
+        .stateIn(scope, SharingStarted.Eagerly, "")
 
     override val preferredLanguage: StateFlow<String> = safePrefs
         .map { it[Keys.LANGUAGE] ?: "English" }
@@ -115,9 +174,80 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         }
     }
 
+    override suspend fun setNewListingAlertsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.NEW_LISTING_ALERTS] = enabled
+        }
+    }
+
+    override suspend fun setMessageAlertsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.MESSAGE_ALERTS] = enabled
+        }
+    }
+
+    override suspend fun setPeriodicUpdatesEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.PERIODIC_UPDATES] = enabled
+        }
+    }
+
+    override suspend fun markNotificationRead(id: String) {
+        if (id.isBlank()) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.READ_NOTIF_IDS] ?: emptySet()
+            prefs[Keys.READ_NOTIF_IDS] = (current + id).toList().takeLast(200).toSet()
+        }
+    }
+
+    override suspend fun markNotificationsRead(ids: Collection<String>) {
+        val clean = ids.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.READ_NOTIF_IDS] ?: emptySet()
+            prefs[Keys.READ_NOTIF_IDS] = (current + clean).toList().takeLast(200).toSet()
+        }
+    }
+
+    override suspend fun clearAllNotifications(ids: Collection<String>) {
+        dataStore.edit { prefs ->
+            val currentDismissed = prefs[Keys.DISMISSED_NOTIF_IDS] ?: emptySet()
+            prefs[Keys.DISMISSED_NOTIF_IDS] = (currentDismissed + ids.filter { it.isNotBlank() }).toList().takeLast(250).toSet()
+            prefs[Keys.STORED_NOTIFS_JSON] = ""
+        }
+    }
+
+    override suspend fun setLastDigestTimestamp(timestamp: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_DIGEST_TS] = timestamp
+        }
+    }
+
+    override suspend fun saveNotificationsJson(json: String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.STORED_NOTIFS_JSON] = json
+        }
+    }
+
+    override suspend fun setFcmToken(token: String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.FCM_TOKEN] = token.trim()
+        }
+    }
+
     override suspend fun setPreferredLanguage(language: String) {
         dataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = language
+        }
+    }
+
+    override suspend fun clearAccountSessionData() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.FCM_TOKEN)
+            prefs.remove(Keys.STORED_NOTIFS_JSON)
+            prefs.remove(Keys.READ_NOTIF_IDS)
+            prefs.remove(Keys.DISMISSED_NOTIF_IDS)
+            prefs.remove(Keys.LAST_DIGEST_TS)
         }
     }
 }

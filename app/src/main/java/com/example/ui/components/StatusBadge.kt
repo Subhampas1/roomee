@@ -24,6 +24,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.CompletedAzure
 import com.example.ui.theme.CompletedAzureContainer
+import com.example.ui.theme.DarkCompletedAzure
+import com.example.ui.theme.DarkCompletedAzureContainer
+import com.example.ui.theme.DarkPendingAmber
+import com.example.ui.theme.DarkPendingAmberContainer
+import com.example.ui.theme.DarkRejectedCrimson
+import com.example.ui.theme.DarkRejectedCrimsonContainer
+import com.example.ui.theme.DarkVerifiedEmerald
+import com.example.ui.theme.DarkVerifiedEmeraldContainer
+import com.example.ui.theme.LocalRoomeeDarkTheme
 import com.example.ui.theme.PendingAmber
 import com.example.ui.theme.PendingAmberContainer
 import com.example.ui.theme.RejectedCrimson
@@ -33,19 +42,40 @@ import com.example.ui.theme.VerifiedEmeraldContainer
 
 @Composable
 fun StatusBadge(status: String, modifier: Modifier = Modifier) {
+    val isDark = LocalRoomeeDarkTheme.current
     val (backgroundColor, contentColor, icon) = when (status.lowercase()) {
-        "accepted", "confirmed" -> Triple(VerifiedEmeraldContainer, VerifiedEmerald, Icons.Default.CheckCircle)
-        "rejected", "cancelled" -> Triple(RejectedCrimsonContainer, RejectedCrimson, Icons.Default.Cancel)
-        "completed" -> Triple(CompletedAzureContainer, CompletedAzure, Icons.Default.DoneAll)
-        "pending" -> Triple(PendingAmberContainer, PendingAmber, Icons.Default.Schedule)
-        else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Default.Info)
+        "accepted", "confirmed" -> Triple(
+            if (isDark) DarkVerifiedEmeraldContainer else VerifiedEmeraldContainer,
+            if (isDark) DarkVerifiedEmerald else VerifiedEmerald,
+            Icons.Default.CheckCircle
+        )
+        "rejected", "cancelled" -> Triple(
+            if (isDark) DarkRejectedCrimsonContainer else RejectedCrimsonContainer,
+            if (isDark) DarkRejectedCrimson else RejectedCrimson,
+            Icons.Default.Cancel
+        )
+        "completed" -> Triple(
+            if (isDark) DarkCompletedAzureContainer else CompletedAzureContainer,
+            if (isDark) DarkCompletedAzure else CompletedAzure,
+            Icons.Default.DoneAll
+        )
+        "pending" -> Triple(
+            if (isDark) DarkPendingAmberContainer else PendingAmberContainer,
+            if (isDark) DarkPendingAmber else PendingAmber,
+            Icons.Default.Schedule
+        )
+        else -> Triple(
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Default.Info
+        )
     }
 
     Surface(
         modifier = modifier,
         color = backgroundColor,
         shape = CircleShape,
-        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.22f))
+        border = BorderStroke(1.dp, contentColor.copy(alpha = if (isDark) 0.35f else 0.24f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),

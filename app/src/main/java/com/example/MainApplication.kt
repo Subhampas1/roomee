@@ -5,12 +5,29 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.notifications.FcmPushManager
+import com.example.notifications.RoomeeNotificationHelper
+import com.example.notifications.RoomeeUpdatesWorker
+import com.example.utils.DataStoreUserPreferences
 import com.google.firebase.FirebaseApp
 
 class MainApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         FirebaseApp.initializeApp(this)
+        RoomeeNotificationHelper.createNotificationChannels(this)
+        runCatching {
+            val prefs = DataStoreUserPreferences(this)
+            FcmPushManager.syncTopicSubscriptions(
+                bookingAlerts = prefs.bookingAlertsEnabled.value,
+                newListingAlerts = prefs.newListingAlertsEnabled.value,
+                messageAlerts = prefs.messageAlertsEnabled.value,
+                periodicUpdates = prefs.periodicUpdatesEnabled.value
+            )
+            if (prefs.periodicUpdatesEnabled.value) {
+                RoomeeUpdatesWorker.schedulePeriodicUpdates(this)
+            }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

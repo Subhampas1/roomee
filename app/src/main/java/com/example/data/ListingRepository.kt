@@ -1,15 +1,18 @@
 package com.example.data
 
+import android.util.Log
 import com.example.utils.OperationType
 import com.example.utils.handleFirestoreError
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
@@ -130,6 +133,29 @@ class ListingRepository : RoomeeDataSource {
                     bio = getString("bio") ?: "",
                     gender = getString("gender") ?: "",
                     universityOrWorkplace = getString("universityOrWorkplace") ?: ""
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun DocumentSnapshot.toSafeAnnouncement(): PlatformAnnouncement? {
+        return try {
+            toObject(PlatformAnnouncement::class.java)?.copy(id = id)
+        } catch (_: Exception) {
+            try {
+                val ts = (get("createdAt") as? Number)?.toLong()
+                    ?: (get("createdAt") as? Timestamp)?.toDate()?.time
+                    ?: 0L
+                PlatformAnnouncement(
+                    id = id,
+                    title = getString("title") ?: "",
+                    message = getString("message") ?: "",
+                    category = getString("category") ?: "Update",
+                    targetPropertyId = getString("targetPropertyId") ?: "",
+                    createdAt = ts,
+                    createdBy = getString("createdBy") ?: ""
                 )
             } catch (_: Exception) {
                 null
@@ -263,8 +289,58 @@ class ListingRepository : RoomeeDataSource {
         awaitClose { subscription.remove() }
     }
 
+    override fun observeIncomingMessages(userEmail: String): Flow<List<ChatMessage>> {
+        val cleanEmail = userEmail.trim().lowercase()
+        if (cleanEmail.isBlank()) return flowOf(emptyList())
+
+        val asFinderFlow: Flow<List<ChatMessage>> = callbackFlow {
+            val sub = db.collection("messages")
+                .whereEqualTo("finderEmail", cleanEmail)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, "messages")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot.documents.mapNotNull { it.toSafeChatMessage() })
+                    }
+                }
+            awaitClose { sub.remove() }
+        }
+
+        val asOwnerFlow: Flow<List<ChatMessage>> = callbackFlow {
+            val sub = db.collection("messages")
+                .whereEqualTo("ownerEmail", cleanEmail)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, "messages")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot.documents.mapNotNull { it.toSafeChatMessage() })
+                    }
+                }
+            awaitClose { sub.remove() }
+        }
+
+        return combine(asFinderFlow, asOwnerFlow) { finderMsgs, ownerMsgs ->
+            (finderMsgs + ownerMsgs)
+                .distinctBy { it.id.ifBlank { "${it.propertyId}_${it.senderEmail}_${it.timestamp}" } }
+                .sortedBy { it.timestamp }
+        }
+    }
+
     override suspend fun insertMessage(msg: ChatMessage) {
-        db.collection("messages").add(msg).await()
+        val normalized = msg.copy(
+            propertyId = msg.propertyId.trim(),
+            finderEmail = msg.finderEmail.trim().lowercase(),
+            senderEmail = msg.senderEmail.trim().lowercase(),
+            ownerEmail = msg.ownerEmail.trim().lowercase(),
+            text = msg.text.trim().take(2000)
+        )
+        require(isValidDocId(normalized.propertyId)) { "Invalid property id" }
+        require(normalized.text.isNotEmpty()) { "Message text cannot be empty" }
+        db.collection("messages").add(normalized).await()
     }
 
     override suspend fun getListingById(id: String): PropertyListing? {
@@ -297,6 +373,7 @@ class ListingRepository : RoomeeDataSource {
         hostResponseNote: String?
     ) {
         require(isValidDocId(id)) { "Invalid visit request id" }
+        require(status in setOf("Pending", "Accepted", "Rejected", "Cancelled")) { "Invalid booking status" }
         val updates = mutableMapOf<String, Any>(
             "status" to status,
             "updatedAt" to System.currentTimeMillis()
@@ -305,6 +382,48 @@ class ListingRepository : RoomeeDataSource {
             updates["hostResponseNote"] = hostResponseNote.trim().take(400)
         }
         db.collection("visit_requests").document(id).update(updates).await()
+    }
+
+    override suspend fun acceptBookRoomTransaction(
+        requestId: String,
+        hostResponseNote: String?
+    ): Boolean {
+        require(isValidDocId(requestId)) { "Invalid visit request id" }
+        db.runTransaction { transaction ->
+            val requestRef = db.collection("visit_requests").document(requestId)
+            val requestSnap = transaction.get(requestRef)
+            if (!requestSnap.exists()) {
+                throw IllegalStateException("Booking request no longer exists")
+            }
+            val currentStatus = requestSnap.getString("status").orEmpty()
+            if (currentStatus != "Pending") {
+                throw IllegalStateException("Only pending requests can be accepted (current: $currentStatus)")
+            }
+            val bookingType = requestSnap.getString("bookingType").orEmpty()
+            val propertyId = requestSnap.getString("propertyId").orEmpty()
+            val roomsRequested = ((requestSnap.get("roomsRequested") as? Number)?.toInt() ?: 1).coerceAtLeast(1)
+
+            if (bookingType == "Book Room" && isValidDocId(propertyId)) {
+                val listingRef = db.collection("listings").document(propertyId)
+                val listingSnap = transaction.get(listingRef)
+                val available = (listingSnap.get("roomsAvailable") as? Number)?.toInt() ?: 0
+                if (available < roomsRequested) {
+                    throw IllegalStateException("Insufficient rooms available ($available left, requested $roomsRequested)")
+                }
+                transaction.update(listingRef, "roomsAvailable", available - roomsRequested)
+            }
+
+            val updates = mutableMapOf<String, Any>(
+                "status" to "Accepted",
+                "updatedAt" to System.currentTimeMillis()
+            )
+            if (hostResponseNote != null) {
+                updates["hostResponseNote"] = hostResponseNote.trim().take(400)
+            }
+            transaction.update(requestRef, updates)
+            true
+        }.await()
+        return true
     }
 
     override suspend fun updateListingRoomsAvailable(propertyId: String, newRoomsAvailable: Int) {
@@ -347,6 +466,7 @@ class ListingRepository : RoomeeDataSource {
     override suspend fun updateUserRole(email: String, role: String) {
         val cleanEmail = email.trim().lowercase()
         require(isValidDocId(cleanEmail)) { "Invalid user email" }
+        require(role in setOf("Room Finder", "Room Lister", "Admin")) { "Invalid user role" }
         db.collection("users").document(cleanEmail).update("role", role).await()
     }
 
@@ -356,10 +476,67 @@ class ListingRepository : RoomeeDataSource {
         db.collection("users").document(cleanEmail).set(profile.copy(email = cleanEmail)).await()
     }
 
+    override suspend fun updateUserFcmToken(email: String, token: String) {
+        val cleanEmail = email.trim().lowercase()
+        val cleanToken = token.trim()
+        if (!isValidDocId(cleanEmail) || cleanToken.isBlank()) return
+        runCatching {
+            db.collection("users").document(cleanEmail).update("fcmToken", cleanToken).await()
+        }
+    }
+
+    override suspend fun clearUserFcmToken(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (!isValidDocId(cleanEmail)) return
+        runCatching {
+            db.collection("users").document(cleanEmail).update("fcmToken", "").await()
+        }
+    }
+
     override suspend fun deleteUser(email: String) {
         val cleanEmail = email.trim().lowercase()
         require(isValidDocId(cleanEmail)) { "Invalid user email" }
         db.collection("users").document(cleanEmail).delete().await()
+    }
+
+    override val allAnnouncements: Flow<List<PlatformAnnouncement>> = callbackFlow {
+        val subscription = db.collection("announcements")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        Log.w(
+                            "ListingRepository",
+                            "Announcements collection not yet permitted in remote Firestore rules: ${error.message}"
+                        )
+                        trySend(emptyList())
+                        close()
+                    } else {
+                        handleFirestoreError(error, OperationType.LIST, "announcements")
+                    }
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    val items = snapshot.documents
+                        .mapNotNull { it.toSafeAnnouncement() }
+                        .sortedByDescending { it.createdAt }
+                    trySend(items)
+                }
+            }
+        awaitClose { subscription.remove() }
+    }
+
+    override suspend fun insertAnnouncement(announcement: PlatformAnnouncement) {
+        if (announcement.id.isBlank()) {
+            db.collection("announcements").add(announcement).await()
+        } else {
+            require(isValidDocId(announcement.id)) { "Invalid announcement id" }
+            db.collection("announcements").document(announcement.id).set(announcement).await()
+        }
+    }
+
+    override suspend fun deleteAnnouncement(id: String) {
+        require(isValidDocId(id)) { "Invalid announcement id" }
+        db.collection("announcements").document(id).delete().await()
     }
 
     override suspend fun refreshListings() {

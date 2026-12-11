@@ -1,34 +1,46 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.BuildConfig
+import com.example.R
 import com.example.data.UserProfile
 import com.example.viewmodel.RoomeeViewModel
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,6 +53,7 @@ fun AuthBottomSheet(
 ) {
     val email by viewModel.currentUserEmail.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val suggestedDisplayName by viewModel.currentUserDisplayName.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isLoading by remember { mutableStateOf(false) }
@@ -67,13 +80,21 @@ fun AuthBottomSheet(
         ) {
             if (email == null) {
                 // Step 1: Login
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    modifier = Modifier.size(56.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -86,8 +107,8 @@ fun AuthBottomSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                                Spacer(modifier = Modifier.height(28.dp))
-                
+                Spacer(modifier = Modifier.height(22.dp))
+
                 Text("I am a:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.height(8.dp))
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -106,21 +127,145 @@ fun AuthBottomSheet(
                         Text("Room Lister")
                     }
                 }
-                
+
                 val emailInput = remember { mutableStateOf("") }
                 val passwordInput = remember { mutableStateOf("") }
                 var passwordVisible by remember { mutableStateOf(false) }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.padding(16.dp))
                 } else {
+                    OutlinedButton(
+                        onClick = {
+                            val clientId = try {
+                                context.getString(R.string.default_web_client_id)
+                            } catch (_: Exception) {
+                                ""
+                            }
+                            if (clientId.isBlank()) {
+                                Toast.makeText(
+                                    context,
+                                    "Google Sign-In configuration missing.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@OutlinedButton
+                            }
+                            isLoading = true
+                            coroutineScope.launch {
+                                try {
+                                    val credentialManager = CredentialManager.create(context)
+                                    val signInOption = GetSignInWithGoogleOption.Builder(
+                                        serverClientId = clientId
+                                    ).build()
+                                    val request = GetCredentialRequest.Builder()
+                                        .addCredentialOption(signInOption)
+                                        .build()
+                                    val activityOrContext = context.findActivity() ?: context
+                                    val result = credentialManager.getCredential(activityOrContext, request)
+                                    val cred = result.credential
+                                    if (cred is CustomCredential &&
+                                        cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                    ) {
+                                        val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                                        viewModel.loginWithGoogleToken(token) {
+                                            isLoading = false
+                                        }
+                                    } else {
+                                        isLoading = false
+                                        Toast.makeText(
+                                            context,
+                                            "Unexpected Google credential type.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                } catch (e: GetCredentialCancellationException) {
+                                    Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+                                    isLoading = false
+                                } catch (e: NoCredentialException) {
+                                    Log.w("Auth", "No Google credentials found on device: ${e.message}", e)
+                                    isLoading = false
+                                    Toast.makeText(
+                                        context,
+                                        "No Google account found on this device. Add one in Settings or use email.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } catch (e: GetCredentialException) {
+                                    Log.e("Auth", "Google Sign-In failed", e)
+                                    isLoading = false
+                                    Toast.makeText(
+                                        context,
+                                        "Google sign-in failed: ${e.localizedMessage ?: "Please try again"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } catch (e: Exception) {
+                                    Log.e("Auth", "Google Sign-In error", e)
+                                    isLoading = false
+                                    Toast.makeText(
+                                        context,
+                                        "Google sign-in failed: ${e.localizedMessage ?: "Unknown error"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("google_sign_in_button"),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_google_logo),
+                            contentDescription = stringResource(R.string.google_logo_cd),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.continue_with_google),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            text = stringResource(R.string.or_continue_with_email),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
                     OutlinedTextField(
                         value = emailInput.value,
                         onValueChange = { emailInput.value = it },
                         label = { Text("Email Address") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_email_input"),
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium
                     )
@@ -129,7 +274,9 @@ fun AuthBottomSheet(
                         value = passwordInput.value,
                         onValueChange = { passwordInput.value = it },
                         label = { Text("Password") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_password_input"),
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
                         visualTransformation = if (passwordVisible) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -140,7 +287,7 @@ fun AuthBottomSheet(
                         }
                     )
                     Spacer(modifier = Modifier.height(18.dp))
-                    
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -165,7 +312,10 @@ fun AuthBottomSheet(
                                 }
                             },
                             enabled = !isLoading,
-                            modifier = Modifier.weight(1f).height(52.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("email_sign_in_button")
                         ) {
                             Text("Sign In")
                         }
@@ -189,7 +339,10 @@ fun AuthBottomSheet(
                                 }
                             },
                             enabled = !isLoading,
-                            modifier = Modifier.weight(1f).height(52.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("email_register_button")
                         ) {
                             Text("Register")
                         }
@@ -211,13 +364,14 @@ fun AuthBottomSheet(
                 )
                 Spacer(modifier = Modifier.height(20.dp))
 
-                var name by remember { mutableStateOf("") }
+                var name by remember(email, suggestedDisplayName) {
+                    mutableStateOf(suggestedDisplayName.orEmpty())
+                }
                 var phone by remember { mutableStateOf("") }
                 var selectedGender by remember { mutableStateOf("Boys") }
                 var workplace by remember { mutableStateOf("") }
                 var bio by remember { mutableStateOf("") }
 
-                val roles = listOf("Room Finder", "Room Lister")
                 val genders = listOf("Boys", "Girls", "Other")
 
                 Column(
@@ -237,7 +391,9 @@ fun AuthBottomSheet(
                         onValueChange = { name = it },
                         label = { Text("Full Name *") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_name_input")
                     )
 
                     OutlinedTextField(
@@ -245,7 +401,9 @@ fun AuthBottomSheet(
                         onValueChange = { phone = it },
                         label = { Text("Phone Number *") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_phone_input")
                     )
 
                     Text("I want to:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -321,7 +479,8 @@ fun AuthBottomSheet(
                         enabled = name.isNotBlank() && phone.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .height(52.dp)
+                            .testTag("save_profile_button"),
                         shape = MaterialTheme.shapes.medium
                     ) {
                         Text("Save & Continue", style = MaterialTheme.typography.titleMedium)

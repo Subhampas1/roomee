@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,11 +68,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.notifications.RoomeeNotificationHelper
 import com.example.ui.components.AuthBottomSheet
+import com.example.ui.theme.DarkPrimaryContainer
+import com.example.ui.theme.DarkVerifiedEmerald
+import com.example.ui.theme.LocalRoomeeDarkTheme
+import com.example.ui.theme.Primary
 import com.example.ui.theme.VerifiedEmerald
 import com.example.utils.ThemePreference
 import com.example.viewmodel.RoomeeViewModel
 import com.google.firebase.auth.FirebaseAuth
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +87,8 @@ fun ProfileScreen(
     viewModel: RoomeeViewModel,
     onLogout: () -> Unit,
     onNavigateToAdmin: () -> Unit = {},
-    onNavigateToBookings: () -> Unit = {}
+    onNavigateToBookings: () -> Unit = {},
+    onNavigateToNotifications: () -> Unit = {}
 ) {
     val userProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val visitRequests by viewModel.visitRequests.collectAsStateWithLifecycle()
@@ -86,8 +97,20 @@ fun ProfileScreen(
     val themePref by viewModel.themePreference.collectAsStateWithLifecycle()
     val emailNotifs by viewModel.emailNotificationsEnabled.collectAsStateWithLifecycle()
     val pushNotifs by viewModel.bookingAlertsEnabled.collectAsStateWithLifecycle()
+    val newListingNotifs by viewModel.newListingAlertsEnabled.collectAsStateWithLifecycle()
+    val messageNotifs by viewModel.messageAlertsEnabled.collectAsStateWithLifecycle()
+    val periodicNotifs by viewModel.periodicUpdatesEnabled.collectAsStateWithLifecycle()
+    val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val preferredLanguage by viewModel.preferredLanguage.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var hasPushPermission by remember {
+        mutableStateOf(RoomeeNotificationHelper.hasNotificationPermission(context))
+    }
+    val pushPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPushPermission = granted || RoomeeNotificationHelper.hasNotificationPermission(context)
+    }
     var showAuthSheet by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
@@ -121,10 +144,13 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
+                    val isDarkHero = LocalRoomeeDarkTheme.current
+                    val heroContainer = if (isDarkHero) DarkPrimaryContainer else Primary
+                    val heroContent = androidx.compose.ui.graphics.Color.White
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.extraLarge,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)
+                        colors = CardDefaults.cardColors(containerColor = heroContainer)
                     ) {
                         Column(
                             modifier = Modifier
@@ -135,13 +161,13 @@ fun ProfileScreen(
                             Surface(
                                 modifier = Modifier.size(80.dp),
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                                color = heroContent.copy(alpha = 0.16f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Person,
                                     contentDescription = null,
                                     modifier = Modifier.padding(20.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimary
+                                    tint = heroContent
                                 )
                             }
                             Spacer(modifier = Modifier.height(16.dp))
@@ -149,13 +175,13 @@ fun ProfileScreen(
                                 text = "Welcome to Roomee",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = heroContent
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "Find curated student stays, book verified rooms, or manage your listings.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                color = heroContent.copy(alpha = 0.85f),
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(20.dp))
@@ -184,6 +210,12 @@ fun ProfileScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column {
+                            ProfileActionRow(
+                                icon = Icons.Default.Notifications,
+                                title = if (unreadNotificationsCount > 0) "Updates & Alerts ($unreadNotificationsCount new)" else "Updates & Alerts",
+                                onClick = onNavigateToNotifications
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(
                                 icon = Icons.Default.DarkMode,
                                 title = "${stringResource(R.string.theme_mode_label)} (${themePref.label})",
@@ -241,10 +273,13 @@ fun ProfileScreen(
             ) {
                 // Hero Profile Card
                 item {
+                    val isDarkHero = LocalRoomeeDarkTheme.current
+                    val heroContainer = if (isDarkHero) DarkPrimaryContainer else Primary
+                    val heroContent = androidx.compose.ui.graphics.Color.White
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.extraLarge,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)
+                        colors = CardDefaults.cardColors(containerColor = heroContainer)
                     ) {
                         Column(
                             modifier = Modifier
@@ -255,14 +290,14 @@ fun ProfileScreen(
                             Surface(
                                 modifier = Modifier.size(88.dp),
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                                color = heroContent.copy(alpha = 0.18f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = initial,
                                         style = MaterialTheme.typography.displaySmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = heroContent
                                     )
                                 }
                             }
@@ -272,18 +307,18 @@ fun ProfileScreen(
                                     text = userName,
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    color = heroContent
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     imageVector = Icons.Default.Verified,
                                     contentDescription = "Verified Email",
-                                    tint = VerifiedEmerald,
+                                    tint = DarkVerifiedEmerald,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Surface(
-                                color = if (userRole == "Admin") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                                color = if (userRole == "Admin") MaterialTheme.colorScheme.secondary else heroContent.copy(alpha = 0.16f),
                                 shape = CircleShape,
                                 modifier = Modifier.padding(top = 8.dp)
                             ) {
@@ -291,7 +326,7 @@ fun ProfileScreen(
                                     text = userRole,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (userRole == "Admin") MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
+                                    color = if (userRole == "Admin") MaterialTheme.colorScheme.onSecondary else heroContent,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                                 )
                             }
@@ -434,7 +469,13 @@ fun ProfileScreen(
                                 onClick = { showThemeDialog = true }
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            ProfileActionRow(icon = Icons.Default.Notifications, title = "Notifications", onClick = { showNotificationsDialog = true })
+                            ProfileActionRow(
+                                icon = Icons.Default.Notifications,
+                                title = if (unreadNotificationsCount > 0) "Updates & Alerts ($unreadNotificationsCount new)" else "Updates & Alerts",
+                                onClick = onNavigateToNotifications
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            ProfileActionRow(icon = Icons.Default.Notifications, title = "Notification Preferences", onClick = { showNotificationsDialog = true })
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(icon = Icons.Default.Security, title = "Privacy & Security", onClick = { showPrivacyDialog = true })
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -541,16 +582,60 @@ fun ProfileScreen(
             if (showNotificationsDialog) {
                 AlertDialog(
                     onDismissRequest = { showNotificationsDialog = false },
-                    title = { Text("Notifications", fontWeight = FontWeight.Bold) },
+                    title = { Text("Notification Preferences", fontWeight = FontWeight.Bold) },
                     text = {
-                        Column {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Email Notifications")
-                                Switch(checked = emailNotifs, onCheckedChange = { viewModel.setEmailNotificationsEnabled(it) })
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPushPermission) {
+                                Button(
+                                    onClick = { pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    modifier = Modifier.fillMaxWidth().testTag("profile_enable_push_button")
+                                ) {
+                                    Text(stringResource(R.string.notifications_enable_push_cta))
+                                }
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Booking Alerts")
-                                Switch(checked = pushNotifs, onCheckedChange = { viewModel.setBookingAlertsEnabled(it) })
+                            NotificationPrefRow(
+                                label = stringResource(R.string.notif_pref_bookings),
+                                checked = pushNotifs,
+                                testTag = "pref_switch_bookings",
+                                onCheckedChange = { viewModel.setBookingAlertsEnabled(it) }
+                            )
+                            NotificationPrefRow(
+                                label = stringResource(R.string.notif_pref_new_stays),
+                                checked = newListingNotifs,
+                                testTag = "pref_switch_new_stays",
+                                onCheckedChange = { viewModel.setNewListingAlertsEnabled(it) }
+                            )
+                            NotificationPrefRow(
+                                label = stringResource(R.string.notif_pref_messages),
+                                checked = messageNotifs,
+                                testTag = "pref_switch_messages",
+                                onCheckedChange = { viewModel.setMessageAlertsEnabled(it) }
+                            )
+                            NotificationPrefRow(
+                                label = stringResource(R.string.notif_pref_periodic),
+                                checked = periodicNotifs,
+                                testTag = "pref_switch_periodic",
+                                onCheckedChange = { viewModel.setPeriodicUpdatesEnabled(it) }
+                            )
+                            NotificationPrefRow(
+                                label = stringResource(R.string.notif_pref_email),
+                                checked = emailNotifs,
+                                testTag = "pref_switch_email",
+                                onCheckedChange = { viewModel.setEmailNotificationsEnabled(it) }
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPushPermission) {
+                                        pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        viewModel.sendTestMobilePush()
+                                        Toast.makeText(context, context.getString(R.string.notif_test_push_sent), Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("profile_send_test_push_button")
+                            ) {
+                                Text(stringResource(R.string.notif_test_push_cta))
                             }
                         }
                     },
@@ -762,6 +847,31 @@ fun ProfileActionRow(icon: ImageVector, title: String, onClick: () -> Unit = {})
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun NotificationPrefRow(
+    label: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
         )
     }
 }

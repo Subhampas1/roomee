@@ -1,13 +1,16 @@
 package com.example
 
+import com.example.data.AppNotification
 import com.example.data.AuthSessionProvider
 import com.example.data.AuthUserSession
 import com.example.data.ChatMessage
 import com.example.data.ImageUploader
+import com.example.data.PlatformAnnouncement
 import com.example.data.PropertyListing
 import com.example.data.RoomeeDataSource
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
+import com.example.notifications.SystemNotifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -25,6 +28,7 @@ class FakeRoomeeDataSource(
     val requestsState = MutableStateFlow(initialRequests)
     val usersState = MutableStateFlow(initialUsers)
     val messagesState = MutableStateFlow(initialMessages)
+    val announcementsState = MutableStateFlow<List<PlatformAnnouncement>>(emptyList())
 
     var failNextInsertListing: Throwable? = null
     var failNextVisitRequest: Throwable? = null
@@ -41,6 +45,7 @@ class FakeRoomeeDataSource(
     override val allListings: Flow<List<PropertyListing>> = listingsState
     override val allVisitRequests: Flow<List<VisitRequest>> = requestsState
     override val allUsers: Flow<List<UserProfile>> = usersState
+    override val allAnnouncements: Flow<List<PlatformAnnouncement>> = announcementsState
 
     override fun observeUserProfile(email: String): Flow<UserProfile?> {
         val clean = email.trim().lowercase()
@@ -62,6 +67,16 @@ class FakeRoomeeDataSource(
         return messagesState.map { list ->
             list.filter {
                 it.propertyId == propertyId && it.finderEmail.equals(cleanFinder, ignoreCase = true)
+            }.sortedBy { it.timestamp }
+        }
+    }
+
+    override fun observeIncomingMessages(userEmail: String): Flow<List<ChatMessage>> {
+        val clean = userEmail.trim().lowercase()
+        return messagesState.map { list ->
+            list.filter {
+                it.finderEmail.equals(clean, ignoreCase = true) ||
+                    it.ownerEmail.equals(clean, ignoreCase = true)
             }.sortedBy { it.timestamp }
         }
     }
@@ -177,10 +192,46 @@ class FakeRoomeeDataSource(
         saveUserProfile(profile)
     }
 
+    override suspend fun updateUserFcmToken(email: String, token: String) {
+        val clean = email.trim().lowercase()
+        val cleanToken = token.trim()
+        if (clean.isBlank() || cleanToken.isBlank()) return
+        usersState.update { current ->
+            current.map { user ->
+                if (user.email.equals(clean, ignoreCase = true)) user.copy(fcmToken = cleanToken) else user
+            }
+        }
+    }
+
+    override suspend fun clearUserFcmToken(email: String) {
+        val clean = email.trim().lowercase()
+        if (clean.isBlank()) return
+        usersState.update { current ->
+            current.map { user ->
+                if (user.email.equals(clean, ignoreCase = true)) user.copy(fcmToken = "") else user
+            }
+        }
+    }
+
     override suspend fun deleteUser(email: String) {
         val clean = email.trim().lowercase()
         deletedUserEmails.add(clean)
         usersState.update { current -> current.filterNot { it.email.equals(clean, ignoreCase = true) } }
+    }
+
+    override suspend fun insertAnnouncement(announcement: PlatformAnnouncement) {
+        val assigned = if (announcement.id.isBlank()) {
+            announcement.copy(id = "ann_${UUID.randomUUID()}")
+        } else {
+            announcement
+        }
+        announcementsState.update { current ->
+            listOf(assigned) + current.filterNot { it.id == assigned.id }
+        }
+    }
+
+    override suspend fun deleteAnnouncement(id: String) {
+        announcementsState.update { current -> current.filterNot { it.id == id } }
     }
 
     override suspend fun refreshListings() {
@@ -206,7 +257,7 @@ class FakeAuthSessionProvider(
 
     override fun currentVerifiedUser(): AuthUserSession? {
         val session = currentSession ?: return null
-        return if (session.isEmailVerified || session.email.equals("subham@roomee.com", ignoreCase = true)) {
+        return if (session.isEmailVerified) {
             session.copy(email = session.email.trim().lowercase())
         } else {
             null
@@ -234,7 +285,12 @@ class FakeAuthSessionProvider(
             onFailure(it)
             return
         }
-        val session = AuthUserSession("google-uid", "googleuser@roomee.com", true)
+        val session = AuthUserSession(
+            uid = "google-uid",
+            email = "googleuser@roomee.com",
+            isEmailVerified = true,
+            displayName = "Google User"
+        )
         setSession(session)
         onSuccess(session)
     }
@@ -255,7 +311,7 @@ class FakeAuthSessionProvider(
             email = clean,
             isEmailVerified = verifiedOnAuth
         )
-        if (session.isEmailVerified || clean == "subham@roomee.com") {
+        if (session.isEmailVerified) {
             setSession(session)
         } else {
             currentSession = session
@@ -331,6 +387,30 @@ class FakeUserPreferencesStore(
     private val _bookingAlerts = MutableStateFlow(true)
     override val bookingAlertsEnabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _bookingAlerts
 
+    private val _newListingAlerts = MutableStateFlow(true)
+    override val newListingAlertsEnabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _newListingAlerts
+
+    private val _messageAlerts = MutableStateFlow(true)
+    override val messageAlertsEnabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _messageAlerts
+
+    private val _periodicUpdates = MutableStateFlow(true)
+    override val periodicUpdatesEnabled: kotlinx.coroutines.flow.StateFlow<Boolean> = _periodicUpdates
+
+    private val _readNotificationIds = MutableStateFlow<Set<String>>(emptySet())
+    override val readNotificationIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _readNotificationIds
+
+    private val _dismissedNotificationIds = MutableStateFlow<Set<String>>(emptySet())
+    override val dismissedNotificationIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _dismissedNotificationIds
+
+    private val _lastDigestTimestamp = MutableStateFlow(0L)
+    override val lastDigestTimestamp: kotlinx.coroutines.flow.StateFlow<Long> = _lastDigestTimestamp
+
+    private val _storedNotificationsJson = MutableStateFlow("")
+    override val storedNotificationsJson: kotlinx.coroutines.flow.StateFlow<String> = _storedNotificationsJson
+
+    private val _fcmToken = MutableStateFlow("")
+    override val fcmToken: kotlinx.coroutines.flow.StateFlow<String> = _fcmToken
+
     private val _language = MutableStateFlow("English")
     override val preferredLanguage: kotlinx.coroutines.flow.StateFlow<String> = _language
 
@@ -352,7 +432,59 @@ class FakeUserPreferencesStore(
         _bookingAlerts.value = enabled
     }
 
+    override suspend fun setNewListingAlertsEnabled(enabled: Boolean) {
+        _newListingAlerts.value = enabled
+    }
+
+    override suspend fun setMessageAlertsEnabled(enabled: Boolean) {
+        _messageAlerts.value = enabled
+    }
+
+    override suspend fun setPeriodicUpdatesEnabled(enabled: Boolean) {
+        _periodicUpdates.value = enabled
+    }
+
+    override suspend fun markNotificationRead(id: String) {
+        _readNotificationIds.update { it + id }
+    }
+
+    override suspend fun markNotificationsRead(ids: Collection<String>) {
+        _readNotificationIds.update { it + ids }
+    }
+
+    override suspend fun clearAllNotifications(ids: Collection<String>) {
+        _dismissedNotificationIds.update { it + ids }
+        _storedNotificationsJson.value = ""
+    }
+
+    override suspend fun setLastDigestTimestamp(timestamp: Long) {
+        _lastDigestTimestamp.value = timestamp
+    }
+
+    override suspend fun saveNotificationsJson(json: String) {
+        _storedNotificationsJson.value = json
+    }
+
+    override suspend fun setFcmToken(token: String) {
+        _fcmToken.value = token
+    }
+
     override suspend fun setPreferredLanguage(language: String) {
         _language.value = language
+    }
+
+    override suspend fun clearAccountSessionData() {
+        _fcmToken.value = ""
+        _storedNotificationsJson.value = ""
+        _readNotificationIds.value = emptySet()
+        _dismissedNotificationIds.value = emptySet()
+        _lastDigestTimestamp.value = 0L
+    }
+}
+
+class FakeSystemNotifier : SystemNotifier {
+    val postedNotifications = mutableListOf<AppNotification>()
+    override fun notify(notification: AppNotification) {
+        postedNotifications.add(notification)
     }
 }

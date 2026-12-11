@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Tune
@@ -120,6 +121,12 @@ import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.components.ScrollToTopFab
 import com.example.ui.components.pressScale
 import com.example.ui.components.shimmerEffect
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceContainer
+import com.example.ui.theme.DarkVerifiedEmerald
+import com.example.ui.theme.DarkVerifiedEmeraldContainer
+import com.example.ui.theme.LocalRoomeeDarkTheme
+import com.example.ui.theme.Primary
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.VerifiedEmeraldContainer
 import com.example.viewmodel.RoomeeViewModel
@@ -173,6 +180,7 @@ fun HomeScreen(
     onPropertyClick: (String) -> Unit,
     onAddPropertyClick: () -> Unit,
     onNavigateToAdmin: () -> Unit = {},
+    onNavigateToNotifications: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -183,6 +191,7 @@ fun HomeScreen(
     val pageLimit by viewModel.listingsPageLimit.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoritePropertyIds.collectAsStateWithLifecycle()
+    val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
 
     val genderOptions = listOf("All", "Boys", "Girls")
     val roomTypeOptions = listOf("All", "Single Bed", "Double Bed", "1BHK", "2BHK")
@@ -290,21 +299,22 @@ fun HomeScreen(
         )
     }
 
+    val isDarkTheme = LocalRoomeeDarkTheme.current
+    val headerBgColors = if (isDarkTheme) {
+        listOf(DarkSurfaceContainer, DarkSurface)
+    } else {
+        listOf(Primary, Primary.copy(alpha = 0.93f))
+    }
+    val headerContentColor = if (isDarkTheme) MaterialTheme.colorScheme.onSurface else Color.White
+
     Scaffold(
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.94f)
-                            )
-                        )
-                    )
+                    .background(Brush.verticalGradient(colors = headerBgColors))
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -317,7 +327,7 @@ fun HomeScreen(
                                 text = "Roomee",
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = headerContentColor
                             )
                             if (userRole == "Admin") {
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -339,20 +349,35 @@ fun HomeScreen(
                         Text(
                             text = "Curated student stays & rooms",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            color = headerContentColor.copy(alpha = 0.78f)
                         )
                     }
 
-                    Surface(
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
-                        shape = CircleShape
+                    IconButton(
+                        onClick = onNavigateToNotifications,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(headerContentColor.copy(alpha = 0.12f))
+                            .testTag("home_notifications_button")
                     ) {
-                        Text(
-                            text = "${filteredListings.size} Stays",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotificationsCount > 0) {
+                                    Badge {
+                                        Text(
+                                            text = if (unreadNotificationsCount > 9) "9+" else "$unreadNotificationsCount"
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = "Notifications and Updates",
+                                tint = headerContentColor
+                            )
+                        }
                     }
                 }
             }
@@ -370,39 +395,47 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search VBU, Matwari, Single Bed, 1BHK...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty() || isSearchActive) {
-                            IconButton(onClick = {
-                                if (searchQuery.isNotEmpty()) {
-                                    searchQuery = ""
-                                } else {
-                                    isSearchActive = false
-                                    focusManager.clearFocus()
-                                }
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear")
-                            }
-                        }
-                    },
+                Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
-                        .onFocusChanged { isSearchActive = it.isFocused }
-                        .testTag("home_search_input"),
+                        .height(50.dp),
                     shape = CircleShape,
-                    singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search VBU, Matwari, Single Bed, 1BHK...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty() || isSearchActive) {
+                                IconButton(onClick = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        searchQuery = ""
+                                    } else {
+                                        isSearchActive = false
+                                        focusManager.clearFocus()
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { isSearchActive = it.isFocused }
+                            .testTag("home_search_input"),
+                        shape = CircleShape,
+                        singleLine = true,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        )
                     )
-                )
+                }
                 Spacer(modifier = Modifier.width(10.dp))
                 BadgedBox(
                     badge = {
@@ -615,36 +648,43 @@ fun HomeScreen(
                 }
             }
 
-            if (activeFilterCount > 0 && !showQuickBudgetBar) {
+            if (!showQuickBudgetBar) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "$activeFilterCount filter(s) active • ${filteredListings.size} stay(s) shown",
+                        text = if (activeFilterCount > 0) {
+                            "$activeFilterCount filter(s) active • ${filteredListings.size} stay(s) shown"
+                        } else {
+                            "${filteredListings.size} Stays available"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("home_stays_count_label")
                     )
-                    Text(
-                        text = "Clear All",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                searchQuery = ""
-                                verifiedOnly = false
-                                savedOnly = false
-                                availableOnly = false
-                                showQuickBudgetBar = false
-                                viewModel.clearFilters()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    if (activeFilterCount > 0) {
+                        Text(
+                            text = "Clear All",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    searchQuery = ""
+                                    verifiedOnly = false
+                                    savedOnly = false
+                                    availableOnly = false
+                                    showQuickBudgetBar = false
+                                    viewModel.clearFilters()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             } else {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1291,8 +1331,11 @@ fun PropertyCard(
 
                 // Top-left Verified pill
                 if (property.isVerified) {
+                    val isDark = LocalRoomeeDarkTheme.current
+                    val verifiedBg = if (isDark) DarkVerifiedEmeraldContainer else VerifiedEmeraldContainer
+                    val verifiedFg = if (isDark) DarkVerifiedEmerald else VerifiedEmerald
                     Surface(
-                        color = VerifiedEmeraldContainer,
+                        color = verifiedBg,
                         shape = CircleShape,
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -1302,9 +1345,9 @@ fun PropertyCard(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Verified, contentDescription = null, tint = VerifiedEmerald, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = verifiedFg, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Verified", style = MaterialTheme.typography.labelSmall, color = VerifiedEmerald)
+                            Text("Verified", style = MaterialTheme.typography.labelSmall, color = verifiedFg)
                         }
                     }
                 }

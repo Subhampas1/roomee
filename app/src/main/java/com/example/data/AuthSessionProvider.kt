@@ -6,7 +6,8 @@ import com.google.firebase.auth.GoogleAuthProvider
 data class AuthUserSession(
     val uid: String,
     val email: String,
-    val isEmailVerified: Boolean
+    val isEmailVerified: Boolean,
+    val displayName: String? = null
 )
 
 interface AuthSessionProvider {
@@ -32,8 +33,13 @@ class FirebaseAuthSessionProvider : AuthSessionProvider {
     private fun toVerifiedSession(user: com.google.firebase.auth.FirebaseUser?): AuthUserSession? {
         val rawEmail = user?.email?.trim()?.lowercase()
         if (user == null || rawEmail.isNullOrBlank()) return null
-        return if (user.isEmailVerified || rawEmail == "subham@roomee.com") {
-            AuthUserSession(uid = user.uid, email = rawEmail, isEmailVerified = user.isEmailVerified)
+        return if (user.isEmailVerified) {
+            AuthUserSession(
+                uid = user.uid,
+                email = rawEmail,
+                isEmailVerified = true,
+                displayName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
+            )
         } else {
             null
         }
@@ -73,7 +79,14 @@ class FirebaseAuthSessionProvider : AuthSessionProvider {
                 val user = result.user
                 val email = user?.email?.trim()?.lowercase()
                 if (user != null && !email.isNullOrBlank()) {
-                    onSuccess(AuthUserSession(user.uid, email, user.isEmailVerified))
+                    onSuccess(
+                        AuthUserSession(
+                            uid = user.uid,
+                            email = email,
+                            isEmailVerified = user.isEmailVerified,
+                            displayName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                        )
+                    )
                 } else {
                     onFailure(IllegalStateException("Google user email unavailable"))
                 }

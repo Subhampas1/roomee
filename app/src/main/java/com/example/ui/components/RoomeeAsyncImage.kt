@@ -54,6 +54,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import com.example.R
+import com.example.ui.theme.FavoriteRose
 
 fun Modifier.shimmerEffect(): Modifier = composed {
     val transition = rememberInfiniteTransition(label = "shimmer")
@@ -196,7 +197,7 @@ fun FavoriteHeartButton(
                 contentDescription = stringResource(
                     if (isFavorite) R.string.favorite_remove else R.string.favorite_add
                 ),
-                tint = if (isFavorite) Color(0xFFFF4D67) else Color.White,
+                tint = if (isFavorite) FavoriteRose else Color.White,
                 modifier = Modifier
                     .size(20.dp)
                     .graphicsLayer {

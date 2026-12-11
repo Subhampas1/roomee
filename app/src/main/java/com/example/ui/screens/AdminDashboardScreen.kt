@@ -39,6 +39,9 @@ import com.example.data.UserProfile
 import com.example.data.VisitRequest
 import com.example.data.normalizeGenderDisplay
 import com.example.data.normalizeRoomTypeDisplay
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.components.StatusBadge
 import com.example.viewmodel.RoomeeViewModel
@@ -67,6 +70,7 @@ fun AdminDashboardScreen(
     var deleteItemType by remember { mutableStateOf<String?>(null) }
     var deleteItemId by remember { mutableStateOf<String?>(null) }
     var deleteItemTitle by remember { mutableStateOf<String?>(null) }
+    var showBroadcastDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -145,7 +149,8 @@ fun AdminDashboardScreen(
                     visitRequests = visitRequests,
                     onNavigateToTab = { selectedTab = it },
                     onSeedData = { viewModel.seedDefaultListings() },
-                    onAddProperty = onNavigateToAddProperty
+                    onAddProperty = onNavigateToAddProperty,
+                    onOpenBroadcastDialog = { showBroadcastDialog = true }
                 )
                 1 -> AdminPropertiesTab(
                     listings = listings,
@@ -249,6 +254,58 @@ fun AdminDashboardScreen(
             }
         )
     }
+
+    if (showBroadcastDialog) {
+        var broadcastTitle by remember { mutableStateOf("") }
+        var broadcastMessage by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBroadcastDialog = false },
+            title = { Text(stringResource(R.string.admin_broadcast_title), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.admin_broadcast_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = broadcastTitle,
+                        onValueChange = { broadcastTitle = it },
+                        label = { Text("Update Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_broadcast_title_input")
+                    )
+                    OutlinedTextField(
+                        value = broadcastMessage,
+                        onValueChange = { broadcastMessage = it },
+                        label = { Text("Update Message") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_broadcast_message_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.publishAnnouncement(
+                            title = broadcastTitle,
+                            message = broadcastMessage
+                        ) { ok ->
+                            if (ok) showBroadcastDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_broadcast_send_button")
+                ) {
+                    Text("Publish Update")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBroadcastDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 // ---------------- OVERVIEW TAB ----------------
@@ -260,7 +317,8 @@ fun AdminOverviewTab(
     visitRequests: List<VisitRequest>,
     onNavigateToTab: (Int) -> Unit,
     onSeedData: () -> Unit,
-    onAddProperty: () -> Unit
+    onAddProperty: () -> Unit,
+    onOpenBroadcastDialog: () -> Unit = {}
 ) {
     val verifiedCount = listings.count { it.isVerified }
     val unverifiedCount = listings.count { !it.isVerified }
@@ -362,6 +420,15 @@ fun AdminOverviewTab(
                     Icon(Icons.Default.CloudSync, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Seed / Restore Default Hazaribagh Properties")
+                }
+
+                OutlinedButton(
+                    onClick = onOpenBroadcastDialog,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_publish_update_button")
+                ) {
+                    Icon(Icons.Default.Campaign, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.admin_broadcast_title))
                 }
             }
         }
@@ -1089,7 +1156,10 @@ fun AdminBookingCard(
                 if (request.status != "Accepted") {
                     Button(
                         onClick = onAccept,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary
+                        ),
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {

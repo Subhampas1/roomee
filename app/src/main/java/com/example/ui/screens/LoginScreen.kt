@@ -1,25 +1,37 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import com.example.BuildConfig
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.example.R
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun LoginScreen(onLoginSuccess: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -51,55 +63,73 @@ fun LoginScreen(onLoginSuccess: (String) -> Unit, modifier: Modifier = Modifier)
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(48.dp))
-            
+
             if (isLoading) {
                 CircularProgressIndicator()
             } else {
                 Button(
                     onClick = {
+                        val clientId = try {
+                            context.getString(R.string.default_web_client_id)
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (clientId.isBlank()) {
+                            Toast.makeText(
+                                context,
+                                "Google Sign-In configuration missing.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@Button
+                        }
                         coroutineScope.launch {
                             isLoading = true
                             try {
                                 val credentialManager = CredentialManager.create(context)
-                                val webClientId = BuildConfig.WEB_CLIENT_ID
-                                
-                                if (webClientId.isEmpty() || webClientId == "\"\"") {
-                                    Toast.makeText(context, "Error: WEB_CLIENT_ID is missing in Secrets.", Toast.LENGTH_LONG).show()
-                                    isLoading = false
-                                    return@launch
-                                }
-
-                                val googleIdOption = GetGoogleIdOption.Builder()
-                                    .setFilterByAuthorizedAccounts(false)
-                                    .setServerClientId(webClientId)
-                                    .build()
-
+                                val signInOption = GetSignInWithGoogleOption.Builder(
+                                    serverClientId = clientId
+                                ).build()
                                 val request = GetCredentialRequest.Builder()
-                                    .addCredentialOption(googleIdOption)
+                                    .addCredentialOption(signInOption)
                                     .build()
-
-                                val result = credentialManager.getCredential(context, request)
+                                val activityOrContext = context.findActivity() ?: context
+                                val result = credentialManager.getCredential(activityOrContext, request)
                                 val credential = result.credential
-                                
-                                if (credential is GoogleIdTokenCredential) {
-                                    onLoginSuccess(credential.id) // Use email / id
+
+                                if (credential is CustomCredential &&
+                                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                ) {
+                                    val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                                    onLoginSuccess(token)
                                 } else {
                                     Toast.makeText(context, "Unexpected credential type", Toast.LENGTH_SHORT).show()
                                 }
+                            } catch (e: GetCredentialCancellationException) {
+                                Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                             } catch (e: GetCredentialException) {
-                                Log.e("Login", "Google Sign In Failed", e)
+                                Log.e("Auth", "Google Sign In Failed", e)
                                 Toast.makeText(context, "Sign in failed.", Toast.LENGTH_LONG).show()
                             } finally {
                                 isLoading = false
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("login_google_button"),
                     shape = MaterialTheme.shapes.medium
                 ) {
-                    Icon(Icons.Default.AccountCircle, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign in with Google", style = MaterialTheme.typography.titleMedium)
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_google_logo),
+                        contentDescription = stringResource(R.string.google_logo_cd),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.continue_with_google),
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
             }
         }

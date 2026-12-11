@@ -12,5 +12,6 @@ data class UserProfile(
     val role: String = "",
     val bio: String = "",
     val gender: String = "",
-    val universityOrWorkplace: String = ""
+    val universityOrWorkplace: String = "",
+    val fcmToken: String = ""
 )
