@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -30,8 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,13 +70,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.PropertyListing
+import com.example.data.isBhkRoomType
 import com.example.ui.components.AuthBottomSheet
+import com.example.utils.JharkhandDistricts
 import com.example.viewmodel.RoomeeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -85,6 +96,8 @@ fun AddPropertyScreen(
 
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var selectedDistrict by remember { mutableStateOf("Hazaribagh") }
+    var showDistrictDialog by remember { mutableStateOf(false) }
     var locality by remember { mutableStateOf("") }
     var rent by remember { mutableStateOf("") }
     var deposit by remember { mutableStateOf("") }
@@ -92,6 +105,7 @@ fun AddPropertyScreen(
 
     var roomType by remember { mutableStateOf("Single Bed") }
     var roomTypeExpanded by remember { mutableStateOf(false) }
+    val showDepositInput = isBhkRoomType(roomType)
 
     var genderAllowed by remember { mutableStateOf("Boys") }
     var genderExpanded by remember { mutableStateOf(false) }
@@ -251,11 +265,37 @@ fun AddPropertyScreen(
                     shape = MaterialTheme.shapes.medium
                 )
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDistrictDialog = true }
+                        .testTag("add_property_district_field")
+                ) {
+                    OutlinedTextField(
+                        value = selectedDistrict,
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text(stringResource(R.string.district_jharkhand_label)) },
+                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
+                        trailingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(
+                            disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                            disabledBorderColor = MaterialTheme.colorScheme.outline,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledLeadingIconColor = MaterialTheme.colorScheme.primary,
+                            disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    )
+                }
+
                 OutlinedTextField(
                     value = locality,
                     onValueChange = { locality = it },
-                    label = { Text("Locality / Area *") },
-                    placeholder = { Text("e.g. Matwari, VBU Road") },
+                    label = { Text(stringResource(R.string.locality_area_label)) },
+                    placeholder = { Text("e.g. Lalpur, Matwari") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = MaterialTheme.shapes.medium
@@ -265,22 +305,26 @@ fun AddPropertyScreen(
                     OutlinedTextField(
                         value = rent,
                         onValueChange = { rent = it },
-                        label = { Text("Rent / mo (₹) *") },
+                        label = { Text(stringResource(R.string.rent_per_month_label)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium
                     )
 
-                    OutlinedTextField(
-                        value = deposit,
-                        onValueChange = { deposit = it },
-                        label = { Text("Deposit (₹)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.medium
-                    )
+                    if (showDepositInput) {
+                        OutlinedTextField(
+                            value = deposit,
+                            onValueChange = { deposit = it },
+                            label = { Text(stringResource(R.string.deposit_label)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("property_deposit_input"),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium
+                        )
+                    }
                 }
 
                 // Rooms Available Stepper
@@ -347,11 +391,14 @@ fun AddPropertyScreen(
                             expanded = roomTypeExpanded,
                             onDismissRequest = { roomTypeExpanded = false }
                         ) {
-                            listOf("Single Bed", "Double Bed", "1BHK", "2BHK").forEach { selectionOption ->
+                            listOf("Single Bed", "Double Bed", "1BHK", "2BHK", "3BHK").forEach { selectionOption ->
                                 DropdownMenuItem(
                                     text = { Text(selectionOption) },
                                     onClick = {
                                         roomType = selectionOption
+                                        if (!isBhkRoomType(selectionOption)) {
+                                            deposit = ""
+                                        }
                                         roomTypeExpanded = false
                                     }
                                 )
@@ -461,16 +508,20 @@ fun AddPropertyScreen(
                         showAuthSheet = true
                         return@Button
                     }
+                    val districtMeta = JharkhandDistricts.findByNameOrAlias(selectedDistrict)
+                    val formattedLocality = JharkhandDistricts.buildLocalityWithDistrict(locality, selectedDistrict)
                     val newListing = PropertyListing(
                         title = title.trim(),
                         description = description.trim(),
-                        locality = locality.trim(),
+                        locality = formattedLocality,
                         rentPerMonth = (rent.toIntOrNull() ?: 0).coerceAtLeast(0),
-                        deposit = (deposit.toIntOrNull() ?: 0).coerceAtLeast(0),
+                        deposit = if (isBhkRoomType(roomType)) (deposit.toIntOrNull() ?: 0).coerceAtLeast(0) else 0,
                         roomType = roomType,
                         roomsAvailable = roomsCount.coerceAtLeast(1),
                         genderAllowed = genderAllowed,
                         amenities = amenities.trim(),
+                        lat = districtMeta?.lat ?: 23.9935,
+                        lng = districtMeta?.lng ?: 85.3585,
                         ownerName = ownerName.trim().ifBlank { profile.name.ifBlank { "Host" } },
                         ownerPhone = ownerPhone.trim().ifBlank { profile.phone },
                         ownerEmail = profile.email,
@@ -493,12 +544,72 @@ fun AddPropertyScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Text("Publishing Listing...", style = MaterialTheme.typography.titleMedium)
                 } else {
-                    Text("Publish Listing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.publish_listing_cta), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showDistrictDialog) {
+        var districtQuery by remember { mutableStateOf("") }
+        val filteredDistricts = remember(districtQuery) {
+            val q = districtQuery.trim().lowercase()
+            if (q.isEmpty()) JharkhandDistricts.all
+            else JharkhandDistricts.all.filter { d ->
+                d.name.lowercase().contains(q) || d.aliases.any { it.contains(q) }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showDistrictDialog = false },
+            title = { Text(stringResource(R.string.select_jharkhand_district), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = districtQuery,
+                        onValueChange = { districtQuery = it },
+                        placeholder = { Text(stringResource(R.string.search_district_placeholder)) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("add_district_search_input")
+                    )
+                    LazyColumn(modifier = Modifier.height(280.dp)) {
+                        items(filteredDistricts, key = { it.name }) { district ->
+                            val isSelected = selectedDistrict.equals(district.name, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable {
+                                        selectedDistrict = district.name
+                                        showDistrictDialog = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                                    .testTag("add_district_option_${district.name}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = district.name,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDistrictDialog = false }) {
+                    Text(stringResource(R.string.action_dismiss))
+                }
+            }
+        )
     }
 }
 

@@ -50,27 +50,21 @@ import kotlinx.coroutines.launch
 @Composable
 fun RoomeeSplashScreen(
     onSplashFinished: () -> Unit,
-    displayDurationMs: Long = 1100L
+    displayDurationMs: Long = 700L
 ) {
     val navyBg = colorResource(id = R.color.roomee_navy)
-    val contentAlpha = remember { Animatable(0f) }
-    val logoScale = remember { Animatable(0.84f) }
-    val progressFraction = remember { Animatable(0.12f) }
+    val contentAlpha = remember { Animatable(1f) }
+    val logoScale = remember { Animatable(0.94f) }
+    val progressFraction = remember { Animatable(0.18f) }
     val containerAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        launch {
-            contentAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
-            )
-        }
         launch {
             logoScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    stiffness = Spring.StiffnessMedium
                 )
             )
         }
@@ -86,7 +80,7 @@ fun RoomeeSplashScreen(
         delay(displayDurationMs)
         containerAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
         )
         onSplashFinished()
     }

@@ -29,16 +29,19 @@ import com.example.data.PropertyListing
 import com.example.data.RoomeeDataSource
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
+import com.example.data.effectiveDeposit
 import com.example.data.mockListings
 import com.example.data.normalizeRoomTypeDisplay
 import com.example.notifications.AndroidSystemNotifier
 import com.example.notifications.FcmPushManager
 import com.example.notifications.NotificationJsonCodec
+import com.example.notifications.RoomeeNotificationHelper
 import com.example.notifications.RoomeeUpdatesDigestEngine
 import com.example.notifications.RoomeeUpdatesWorker
 import com.example.notifications.SystemNotifier
 import com.example.utils.AndroidNetworkMonitor
 import com.example.utils.DataStoreUserPreferences
+import com.example.utils.JharkhandDistricts
 import com.example.utils.LocationUtils
 import com.example.utils.NetworkMonitor
 import com.example.utils.OperationType
@@ -47,16 +50,21 @@ import com.example.utils.UserPreferencesStore
 import com.example.utils.handleFirestoreError
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import com.example.R
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -64,6 +72,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
@@ -75,7 +84,8 @@ class RoomeeViewModel @JvmOverloads constructor(
     private val initialLoadingDelayMs: Long = 1200L,
     private val networkMonitor: NetworkMonitor = AndroidNetworkMonitor(application),
     private val preferencesStore: UserPreferencesStore = DataStoreUserPreferences(application),
-    private val systemNotifier: SystemNotifier = AndroidSystemNotifier(application)
+    private val systemNotifier: SystemNotifier = AndroidSystemNotifier(application),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -91,6 +101,7 @@ class RoomeeViewModel @JvmOverloads constructor(
     val messageAlertsEnabled: StateFlow<Boolean> = preferencesStore.messageAlertsEnabled
     val periodicUpdatesEnabled: StateFlow<Boolean> = preferencesStore.periodicUpdatesEnabled
     val preferredLanguage: StateFlow<String> = preferencesStore.preferredLanguage
+    val selectedDistrict: StateFlow<String> = preferencesStore.selectedDistrict
 
     private val authListener: (AuthUserSession?) -> Unit = { session ->
         val nextEmail = session?.email?.trim()?.lowercase()
@@ -133,11 +144,20 @@ class RoomeeViewModel @JvmOverloads constructor(
     private val _userRole = MutableStateFlow<String?>(null)
     val userRole: StateFlow<String?> = _userRole
 
+    private val _unverifiedLoginEmail = MutableStateFlow<String?>(null)
+    val unverifiedLoginEmail: StateFlow<String?> = _unverifiedLoginEmail
+
     private val _isLoading = MutableStateFlow(initialLoadingDelayMs > 0L)
     val isLoading: StateFlow<Boolean> = _isLoading
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing
+
+    private val _isRefreshingNotifications = MutableStateFlow(false)
+    val isRefreshingNotifications: StateFlow<Boolean> = _isRefreshingNotifications
+
+    private var refreshJob: Job? = null
+    private var digestRefreshJob: Job? = null
 
     private val _listingsPageLimit = MutableStateFlow(DEFAULT_PAGE_SIZE)
     val listingsPageLimit: StateFlow<Int> = _listingsPageLimit
@@ -196,13 +216,21 @@ class RoomeeViewModel @JvmOverloads constructor(
     }
 
     fun refreshListings() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 if (requireInternet("refresh listings")) {
-                    repository.refreshListings()
+                    withTimeout(12_000L) {
+                        repository.refreshListings()
+                    }
                     _listingsPageLimit.value = DEFAULT_PAGE_SIZE
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, "listings")
+                showToast("Couldn't refresh stays right now. Please try again.")
             } finally {
                 _isRefreshing.value = false
             }
@@ -272,7 +300,7 @@ class RoomeeViewModel @JvmOverloads constructor(
         val notif = AppNotification(
             id = "test_push_${System.currentTimeMillis()}",
             title = "Roomee Mobile Push Ready",
-            message = "You will receive mobile notifications for booking confirmations, new rooms, messages, and regular updates.",
+            message = "Alerts active for bookings, messages, and new stays.",
             category = NotificationCategory.REGULAR_UPDATE,
             targetType = NotificationTargetType.NONE,
             timestamp = System.currentTimeMillis()
@@ -349,17 +377,23 @@ class RoomeeViewModel @JvmOverloads constructor(
         )
     }
 
+    fun clearUnverifiedLoginNotice() {
+        _unverifiedLoginEmail.value = null
+    }
+
     fun loginWithEmail(email: String, pass: String, context: Context, onComplete: () -> Unit) {
         if (!requireInternet("sign in")) {
             onComplete()
             return
         }
+        _unverifiedLoginEmail.value = null
         val cleanEmail = email.trim().lowercase()
         authProvider.signInWithEmail(
             email = cleanEmail,
             pass = pass,
             onSuccess = { session ->
                 if (!session.isEmailVerified) {
+                    _unverifiedLoginEmail.value = cleanEmail
                     showToast("Please verify your email before signing in.", Toast.LENGTH_LONG)
                     authProvider.signOut()
                     _currentUserEmail.value = null
@@ -367,6 +401,7 @@ class RoomeeViewModel @JvmOverloads constructor(
                     onComplete()
                     return@signInWithEmail
                 }
+                _unverifiedLoginEmail.value = null
                 _currentUserEmail.value = session.email.trim().lowercase()
                 onComplete()
             },
@@ -375,6 +410,21 @@ class RoomeeViewModel @JvmOverloads constructor(
                 onComplete()
             }
         )
+    }
+
+    fun resendVerificationEmail(email: String, pass: String, onComplete: () -> Unit = {}) {
+        if (!requireInternet("resend verification email")) {
+            onComplete()
+            return
+        }
+        val cleanEmail = email.trim().lowercase()
+        authProvider.resendVerificationEmail(cleanEmail, pass) { success, message ->
+            showToast(
+                message ?: if (success) "Verification email sent." else "Could not resend verification email.",
+                Toast.LENGTH_LONG
+            )
+            onComplete()
+        }
     }
 
     fun registerWithEmail(email: String, pass: String, context: Context, onComplete: () -> Unit) {
@@ -503,7 +553,10 @@ class RoomeeViewModel @JvmOverloads constructor(
     ) { listings, filters ->
         val filtered = listings.filter { listing ->
             val matchesGender = filters.gender == "All" || listing.genderAllowed.equals(filters.gender, ignoreCase = true)
-            val matchesLocality = filters.locality == "All" || listing.locality.equals(filters.locality, ignoreCase = true)
+            val matchesDistrict = JharkhandDistricts.resolveDistrict(listing).equals(filters.district, ignoreCase = true)
+            val matchesLocality = filters.locality == "All" ||
+                listing.locality.equals(filters.locality, ignoreCase = true) ||
+                listing.locality.startsWith("${filters.locality},", ignoreCase = true)
             val matchesPrice = listing.rentPerMonth in filters.minPrice.toInt()..filters.maxPrice.toInt()
 
             val matchesAccommodation = when (filters.accommodationType) {
@@ -551,7 +604,7 @@ class RoomeeViewModel @JvmOverloads constructor(
                 true
             }
 
-            matchesGender && matchesLocality && matchesPrice && matchesAccommodation && matchesLandmark
+            matchesGender && matchesDistrict && matchesLocality && matchesPrice && matchesAccommodation && matchesLandmark
         }
 
         when (filters.sortOrder) {
@@ -685,6 +738,13 @@ class RoomeeViewModel @JvmOverloads constructor(
         (events + announcementNotifs)
             .filter { it.id !in dismissedIds }
             .distinctBy { it.id }
+            .distinctBy { notif ->
+                when {
+                    notif.id.startsWith("digest_") -> "digest|${notif.title}|${notif.message}"
+                    notif.category == NotificationCategory.MESSAGE -> "msg|${notif.id}"
+                    else -> "${notif.category.name}|${notif.title}|${notif.message}|${notif.targetId}"
+                }
+            }
             .map { it.copy(isRead = it.isRead || it.id in readIds) }
             .sortedByDescending { it.timestamp }
     }.stateIn(
@@ -701,6 +761,8 @@ class RoomeeViewModel @JvmOverloads constructor(
             initialValue = 0
         )
 
+    private val postedSystemKeys = mutableSetOf<String>()
+
     private fun isAlertEnabledForCategory(category: NotificationCategory): Boolean = when (category) {
         NotificationCategory.BOOKING_CONFIRMATION -> bookingAlertsEnabled.value
         NotificationCategory.NEW_LISTING -> newListingAlertsEnabled.value
@@ -708,11 +770,54 @@ class RoomeeViewModel @JvmOverloads constructor(
         NotificationCategory.REGULAR_UPDATE -> periodicUpdatesEnabled.value
     }
 
+    private fun isAlreadyShownOrHandled(notification: AppNotification): Boolean {
+        val key = RoomeeNotificationHelper.dedupeKey(notification)
+        val shownIds = preferencesStore.shownNotificationIds.value
+        val readIds = preferencesStore.readNotificationIds.value
+        val dismissedIds = preferencesStore.dismissedNotificationIds.value
+        return notification.id in postedSystemKeys ||
+            key in postedSystemKeys ||
+            notification.id in shownIds ||
+            key in shownIds ||
+            notification.id in readIds ||
+            key in readIds ||
+            notification.id in dismissedIds ||
+            key in dismissedIds
+    }
+
+    private fun notifyOnceIfNeeded(notification: AppNotification, allowSystemAlert: Boolean) {
+        if (!allowSystemAlert || !isAlertEnabledForCategory(notification.category)) return
+        if (isAlreadyShownOrHandled(notification)) return
+        val key = RoomeeNotificationHelper.dedupeKey(notification)
+        postedSystemKeys.add(notification.id)
+        postedSystemKeys.add(key)
+        viewModelScope.launch {
+            preferencesStore.markNotificationsShown(listOf(notification.id, key))
+        }
+        systemNotifier.notify(notification)
+    }
+
+    private fun isSameContentNotification(a: AppNotification, b: AppNotification): Boolean {
+        if (a.id == b.id) return true
+        if (a.category == NotificationCategory.MESSAGE || b.category == NotificationCategory.MESSAGE) {
+            return false
+        }
+        return a.category == b.category &&
+            a.title == b.title &&
+            a.message == b.message &&
+            a.targetId == b.targetId
+    }
+
     private fun pushNotification(notification: AppNotification, dispatchSystemAlert: Boolean) {
-        if (notification.id in preferencesStore.dismissedNotificationIds.value) return
+        val key = RoomeeNotificationHelper.dedupeKey(notification)
+        if (notification.id in preferencesStore.dismissedNotificationIds.value ||
+            key in preferencesStore.dismissedNotificationIds.value
+        ) {
+            return
+        }
         var inserted = false
         _eventNotifications.update { current ->
-            if (current.any { it.id == notification.id }) {
+            if (current.any { isSameContentNotification(it, notification) || RoomeeNotificationHelper.dedupeKey(it) == key }) {
                 current
             } else {
                 inserted = true
@@ -725,9 +830,7 @@ class RoomeeViewModel @JvmOverloads constructor(
             viewModelScope.launch {
                 preferencesStore.saveNotificationsJson(NotificationJsonCodec.encode(_eventNotifications.value))
             }
-            if (dispatchSystemAlert && isAlertEnabledForCategory(notification.category)) {
-                systemNotifier.notify(notification)
-            }
+            notifyOnceIfNeeded(notification, allowSystemAlert = dispatchSystemAlert)
         }
     }
 
@@ -752,40 +855,116 @@ class RoomeeViewModel @JvmOverloads constructor(
     }
 
     fun clearNotifications() {
-        val ids = notifications.value.map { it.id }
+        val keys = notifications.value.flatMap { listOf(it.id, RoomeeNotificationHelper.dedupeKey(it)) }.distinct()
         _eventNotifications.value = emptyList()
+        postedSystemKeys.addAll(keys)
         viewModelScope.launch {
-            preferencesStore.clearAllNotifications(ids)
+            preferencesStore.clearAllNotifications(keys)
         }
     }
 
     fun refreshUpdatesDigest(force: Boolean = true) {
-        if (!force && !periodicUpdatesEnabled.value) return
-        val now = System.currentTimeMillis()
-        val lastTs = preferencesStore.lastDigestTimestamp.value
-        if (!force && lastTs > 0L && (now - lastTs) < RoomeeUpdatesDigestEngine.DIGEST_INTERVAL_MS) {
-            return
-        }
-        viewModelScope.launch {
-            if (force && networkMonitor.checkConnectivityNow()) {
-                runCatching { repository.refreshListings() }
-            }
-            val digest = RoomeeUpdatesDigestEngine.buildDigestNotification(
-                listings = allListingsRaw.value,
-                visitRequests = visitRequests.value,
-                announcements = announcements.value,
-                userEmail = _currentUserEmail.value,
-                nowMs = now
-            )
-            if (digest != null) {
-                val finalDigest = if (force) {
-                    digest.copy(id = "digest_manual_$now")
-                } else {
-                    digest
+        if (force && digestRefreshJob?.isActive == true) return
+        val job = viewModelScope.launch {
+            if (force) _isRefreshingNotifications.value = true
+            try {
+                preferencesStore.awaitLoaded()
+                val stored = NotificationJsonCodec.decode(preferencesStore.storedNotificationsJson.value)
+                val dismissedIds = preferencesStore.dismissedNotificationIds.value
+                if (stored.isNotEmpty()) {
+                    _eventNotifications.update { current ->
+                        (current + stored)
+                            .filter { it.id !in dismissedIds }
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.timestamp }
+                            .take(50)
+                    }
                 }
-                pushNotification(finalDigest, dispatchSystemAlert = periodicUpdatesEnabled.value)
+
+                val now = System.currentTimeMillis()
+                val lastTs = preferencesStore.lastDigestTimestamp.value
+                if (!force) {
+                    if (!periodicUpdatesEnabled.value) return@launch
+                    if (lastTs > 0L && (now - lastTs) < RoomeeUpdatesDigestEngine.DIGEST_INTERVAL_MS) {
+                        return@launch
+                    }
+                }
+
+                if (force && networkMonitor.checkConnectivityNow()) {
+                    runCatching {
+                        withTimeout(10_000L) {
+                            repository.refreshListings()
+                        }
+                    }
+                }
+                val currentListings = allListingsRaw.value.ifEmpty {
+                    runCatching { repository.allListings.first() }.getOrDefault(emptyList())
+                }
+                val currentAnnouncements = announcements.value.ifEmpty {
+                    runCatching { repository.allAnnouncements.first() }.getOrDefault(emptyList())
+                }
+                val digest = RoomeeUpdatesDigestEngine.buildDigestNotification(
+                    listings = currentListings,
+                    visitRequests = visitRequests.value,
+                    announcements = currentAnnouncements,
+                    userEmail = _currentUserEmail.value,
+                    nowMs = now
+                )
+                if (digest != null) {
+                    val digestKey = RoomeeNotificationHelper.dedupeKey(digest)
+                    val alreadyHasSameDigest = _eventNotifications.value.any { existing ->
+                        existing.id == digest.id ||
+                            RoomeeNotificationHelper.dedupeKey(existing) == digestKey ||
+                            (existing.id.startsWith("digest_") &&
+                                existing.title == digest.title &&
+                                existing.message == digest.message)
+                    }
+                    if (alreadyHasSameDigest) {
+                        if (force) {
+                            showToast("All caught up — no new updates")
+                        }
+                    } else if (!force && isAlreadyShownOrHandled(digest)) {
+                        // Already shown, read, or dismissed earlier; do not re-trigger automatically
+                    } else {
+                        if (force && digest.id in preferencesStore.dismissedNotificationIds.value) {
+                            preferencesStore.restoreDismissedNotification(digest.id)
+                        }
+                        if (force || digest.id !in preferencesStore.dismissedNotificationIds.value) {
+                            var replacedOrInserted = false
+                            _eventNotifications.update { current ->
+                                val stillSame = current.any {
+                                    it.id == digest.id ||
+                                        RoomeeNotificationHelper.dedupeKey(it) == digestKey ||
+                                        (it.id.startsWith("digest_") &&
+                                            it.title == digest.title &&
+                                            it.message == digest.message)
+                                }
+                                if (stillSame) {
+                                    current
+                                } else {
+                                    replacedOrInserted = true
+                                    val withoutOldDigests = current.filterNot { it.id.startsWith("digest_") }
+                                    (listOf(digest) + withoutOldDigests)
+                                        .sortedByDescending { it.timestamp }
+                                        .take(50)
+                                }
+                            }
+                            if (replacedOrInserted) {
+                                preferencesStore.saveNotificationsJson(NotificationJsonCodec.encode(_eventNotifications.value))
+                                notifyOnceIfNeeded(digest, allowSystemAlert = periodicUpdatesEnabled.value)
+                            }
+                        }
+                    }
+                } else if (force) {
+                    showToast("No updates available yet")
+                }
+                preferencesStore.setLastDigestTimestamp(now)
+            } finally {
+                if (force) _isRefreshingNotifications.value = false
             }
-            preferencesStore.setLastDigestTimestamp(now)
+        }
+        if (force) {
+            digestRefreshJob = job
         }
     }
 
@@ -865,6 +1044,19 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
+            preferencesStore.selectedDistrict
+                .map { it.trim() }
+                .distinctUntilChanged()
+                .collect { saved ->
+                    val resolved = JharkhandDistricts.findByNameOrAlias(saved)?.name
+                    if (resolved != null && _filterState.value.district != resolved) {
+                        _filterState.update { it.copy(district = resolved, locality = "All") }
+                        _listingsPageLimit.value = DEFAULT_PAGE_SIZE
+                    }
+                }
+        }
+
+        viewModelScope.launch {
             currentUserProfile.collect { profile ->
                 _userRole.value = profile?.role
             }
@@ -881,8 +1073,31 @@ class RoomeeViewModel @JvmOverloads constructor(
             }
         }
 
+        viewModelScope.launch {
+            preferencesStore.awaitLoaded()
+            val stored = NotificationJsonCodec.decode(preferencesStore.storedNotificationsJson.value)
+            val dismissedIds = preferencesStore.dismissedNotificationIds.value
+            if (stored.isNotEmpty()) {
+                _eventNotifications.update { current ->
+                    (current + stored)
+                        .filter { it.id !in dismissedIds }
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.timestamp }
+                        .take(50)
+                }
+                stored.forEach { n ->
+                    postedSystemKeys.add(n.id)
+                    postedSystemKeys.add(RoomeeNotificationHelper.dedupeKey(n))
+                }
+            }
+            postedSystemKeys.addAll(preferencesStore.shownNotificationIds.value)
+            postedSystemKeys.addAll(preferencesStore.readNotificationIds.value)
+            postedSystemKeys.addAll(dismissedIds)
+        }
+
         // 1. Live New Listings & Verification Updates detector
         viewModelScope.launch {
+            preferencesStore.awaitLoaded()
             var baselineReady = false
             val knownListingIds = mutableSetOf<String>()
             val knownVerifiedIds = mutableSetOf<String>()
@@ -930,8 +1145,8 @@ class RoomeeViewModel @JvmOverloads constructor(
                                 pushNotification(
                                     AppNotification(
                                         id = "listing_verified_$id",
-                                        title = "Verified Stay Available",
-                                        message = "${listing.title} in ${listing.locality} is now Roomee Verified.",
+                                        title = "Verified Stay",
+                                        message = "${listing.title} • ${listing.locality} (₹${listing.rentPerMonth}/mo)",
                                         category = NotificationCategory.NEW_LISTING,
                                         targetType = NotificationTargetType.PROPERTY,
                                         targetId = id,
@@ -947,6 +1162,7 @@ class RoomeeViewModel @JvmOverloads constructor(
 
         // 2. Live Booking Confirmations & Request Updates detector
         viewModelScope.launch {
+            preferencesStore.awaitLoaded()
             var baselineKey: String? = null
             val knownRequestStatuses = mutableMapOf<String, String>()
 
@@ -977,14 +1193,16 @@ class RoomeeViewModel @JvmOverloads constructor(
                             val isIncomingForHost = req.ownerEmail.equals(cleanEmail, ignoreCase = true) &&
                                 !req.requesterEmail.equals(cleanEmail, ignoreCase = true)
                             val title = if (isIncomingForHost) {
-                                "New ${req.bookingType} Request"
+                                "New ${req.bookingType}"
                             } else {
-                                "${req.bookingType} Submitted"
+                                "${req.bookingType} Requested"
                             }
                             val body = if (isIncomingForHost) {
-                                "${req.requesterName.ifBlank { req.requesterEmail }} requested ${req.propertyTitle} (${req.date})."
+                                val senderLabel = req.requesterName.trim().ifBlank { "A student" }
+                                "$senderLabel • ${req.propertyTitle} (${req.date})"
                             } else {
-                                "Sent for ${req.propertyTitle} (${req.date}).${if (req.bookingCode.isNotBlank()) " Code: ${req.bookingCode}" else ""}"
+                                val codePart = if (req.bookingCode.isNotBlank()) " • #${req.bookingCode}" else ""
+                                "${req.propertyTitle} • ${req.date}$codePart"
                             }
                             pushNotification(
                                 AppNotification(
@@ -1001,14 +1219,25 @@ class RoomeeViewModel @JvmOverloads constructor(
                         } else if (!prevStatus.equals(req.status, ignoreCase = true)) {
                             knownRequestStatuses[req.id] = req.status
                             val (title, body) = when (req.status) {
-                                "Accepted" -> "${req.bookingType} Confirmed!" to
-                                    "${req.propertyTitle} (${req.date}${if (req.timeSlot.isNotBlank()) ", ${req.timeSlot}" else ""}) is confirmed.${if (req.bookingCode.isNotBlank()) " Code: ${req.bookingCode}" else ""}"
-                                "Rejected" -> "${req.bookingType} Declined" to
-                                    "Request for ${req.propertyTitle} (${req.date}) was declined.${if (req.hostResponseNote.isNotBlank()) " Note: ${req.hostResponseNote}" else ""}"
+                                "Accepted" -> {
+                                    val slotPart = if (req.timeSlot.isNotBlank()) ", ${req.timeSlot}" else ""
+                                    val codePart = if (req.bookingCode.isNotBlank()) " • #${req.bookingCode}" else ""
+                                    "${req.bookingType} Confirmed" to
+                                        "${req.propertyTitle} • ${req.date}$slotPart$codePart"
+                                }
+                                "Rejected" -> {
+                                    val notePart = if (req.hostResponseNote.isNotBlank()) {
+                                        " • ${req.hostResponseNote.trim().take(60)}"
+                                    } else {
+                                        ""
+                                    }
+                                    "${req.bookingType} Declined" to
+                                        "${req.propertyTitle} • ${req.date}$notePart"
+                                }
                                 "Cancelled" -> "Booking Cancelled" to
-                                    "Request for ${req.propertyTitle} (${req.date}) was cancelled."
+                                    "${req.propertyTitle} • ${req.date}"
                                 else -> "${req.bookingType} Updated" to
-                                    "${req.propertyTitle} status changed to ${req.status}."
+                                    "${req.propertyTitle} • ${req.status}"
                             }
                             pushNotification(
                                 AppNotification(
@@ -1030,6 +1259,7 @@ class RoomeeViewModel @JvmOverloads constructor(
 
         // 3. Live Incoming Chat Messages detector
         viewModelScope.launch {
+            preferencesStore.awaitLoaded()
             var baselineEmail: String? = null
             val knownMessageIds = mutableSetOf<String>()
 
@@ -1071,8 +1301,8 @@ class RoomeeViewModel @JvmOverloads constructor(
                                 pushNotification(
                                     AppNotification(
                                         id = "msg_$msgKey",
-                                        title = "New Message ($senderRoleLabel) • $propTitle",
-                                        message = msg.text,
+                                        title = "$senderRoleLabel • $propTitle",
+                                        message = msg.text.trim(),
                                         category = NotificationCategory.MESSAGE,
                                         targetType = NotificationTargetType.CHAT,
                                         targetId = msg.propertyId,
@@ -1090,36 +1320,41 @@ class RoomeeViewModel @JvmOverloads constructor(
 
         // 4. Admin Announcements system alert detector
         viewModelScope.launch {
+            preferencesStore.awaitLoaded()
             var baselineReady = false
             val knownAnnouncementIds = mutableSetOf<String>()
 
-            announcements.collect { list ->
-                if (!baselineReady) {
-                    list.forEach { ann ->
-                        if (ann.id.isNotBlank()) knownAnnouncementIds.add(ann.id)
-                    }
-                    baselineReady = true
-                } else {
-                    list.forEach { ann ->
-                        if (ann.id.isNotBlank() && ann.id !in knownAnnouncementIds) {
-                            knownAnnouncementIds.add(ann.id)
-                            if (periodicUpdatesEnabled.value) {
-                                systemNotifier.notify(
-                                    AppNotification(
-                                        id = "ann_${ann.id}",
-                                        title = ann.title,
-                                        message = ann.message,
-                                        category = NotificationCategory.REGULAR_UPDATE,
-                                        targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
-                                        targetId = ann.targetPropertyId,
-                                        timestamp = ann.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
-                                    )
+            repository.allAnnouncements
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                }
+                .collect { list ->
+                    if (!baselineReady) {
+                        list.forEach { ann ->
+                            if (ann.id.isNotBlank()) {
+                                knownAnnouncementIds.add(ann.id)
+                                postedSystemKeys.add("ann_${ann.id}")
+                            }
+                        }
+                        baselineReady = true
+                    } else {
+                        list.forEach { ann ->
+                            if (ann.id.isNotBlank() && ann.id !in knownAnnouncementIds) {
+                                knownAnnouncementIds.add(ann.id)
+                                val notif = AppNotification(
+                                    id = "ann_${ann.id}",
+                                    title = ann.title.trim(),
+                                    message = ann.message.trim(),
+                                    category = NotificationCategory.REGULAR_UPDATE,
+                                    targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
+                                    targetId = ann.targetPropertyId,
+                                    timestamp = ann.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
                                 )
+                                notifyOnceIfNeeded(notif, allowSystemAlert = periodicUpdatesEnabled.value)
                             }
                         }
                     }
                 }
-            }
         }
 
         if (initialLoadingDelayMs > 0L) {
@@ -1149,13 +1384,52 @@ class RoomeeViewModel @JvmOverloads constructor(
         super.onCleared()
     }
 
+    fun selectDistrict(district: String) {
+        val canonical = JharkhandDistricts.findByNameOrAlias(district)?.name ?: return
+        _filterState.update { it.copy(district = canonical, locality = "All") }
+        _listingsPageLimit.value = DEFAULT_PAGE_SIZE
+        viewModelScope.launch {
+            preferencesStore.setSelectedDistrict(canonical)
+        }
+    }
+
+    fun autoSelectDistrictFromLocation(
+        force: Boolean = false,
+        onResult: (String?) -> Unit = {}
+    ) {
+        val alreadySelected = preferencesStore.selectedDistrict.value.trim()
+        if (!force && alreadySelected.isNotBlank()) {
+            onResult(JharkhandDistricts.findByNameOrAlias(alreadySelected)?.name ?: alreadySelected)
+            return
+        }
+        viewModelScope.launch {
+            val detected = withContext(ioDispatcher) {
+                runCatching { LocationUtils.detectDistrictFromLocation(getApplication()) }.getOrNull()
+            }
+            if (detected != null) {
+                selectDistrict(detected)
+                if (force) {
+                    showToast(getApplication<Application>().getString(R.string.location_detected_city, detected))
+                }
+                onResult(detected)
+            } else {
+                if (force) {
+                    showToast(getApplication<Application>().getString(R.string.location_outside_jharkhand))
+                }
+                onResult(null)
+            }
+        }
+    }
+
     fun updateFilter(update: (FilterState) -> FilterState) {
         _filterState.update(update)
         _listingsPageLimit.value = DEFAULT_PAGE_SIZE
     }
 
     fun clearFilters() {
-        _filterState.value = FilterState()
+        val currentDistrict = JharkhandDistricts.findByNameOrAlias(_filterState.value.district)?.name
+            ?: JharkhandDistricts.DEFAULT_DISTRICT
+        _filterState.value = FilterState(district = currentDistrict)
         _listingsPageLimit.value = DEFAULT_PAGE_SIZE
     }
 
@@ -1278,12 +1552,17 @@ class RoomeeViewModel @JvmOverloads constructor(
             try {
                 val safeLat = listing.lat.takeIf { !it.isNaN() && it in -90.0..90.0 } ?: 23.9935
                 val safeLng = listing.lng.takeIf { !it.isNaN() && it in -180.0..180.0 } ?: 85.3585
+                val safeDeposit = if (listing.roomType.isBlank()) {
+                    listing.deposit
+                } else {
+                    effectiveDeposit(listing.roomType, listing.deposit)
+                }
                 val sanitizedListing = listing.copy(
                     title = listing.title.trim().take(150),
                     description = listing.description.trim().take(2000),
                     locality = listing.locality.trim().take(120),
                     rentPerMonth = listing.rentPerMonth.coerceIn(1, 1_000_000),
-                    deposit = listing.deposit.coerceIn(0, 5_000_000),
+                    deposit = safeDeposit.coerceIn(0, 5_000_000),
                     roomsAvailable = listing.roomsAvailable.coerceIn(1, 500),
                     ownerName = listing.ownerName.trim().take(120),
                     // Do not expose host phone numbers in publicly-readable listings documents
@@ -1495,7 +1774,11 @@ class RoomeeViewModel @JvmOverloads constructor(
                     roomsRequested = safeRooms,
                     stayDurationMonths = stayDurationMonths.coerceIn(1, 36),
                     monthlyRent = authoritativeListing.rentPerMonth.coerceAtLeast(0),
-                    securityDeposit = authoritativeListing.deposit.coerceAtLeast(0),
+                    securityDeposit = if (authoritativeListing.roomType.isBlank()) {
+                        authoritativeListing.deposit.coerceAtLeast(0)
+                    } else {
+                        effectiveDeposit(authoritativeListing.roomType, authoritativeListing.deposit)
+                    },
                     notes = notes.trim().take(500),
                     hostResponseNote = "",
                     bookingCode = bookingCode,
@@ -1692,10 +1975,16 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             try {
+                val normalizedDeposit = if (listing.roomType.isBlank()) {
+                    listing.deposit
+                } else {
+                    effectiveDeposit(listing.roomType, listing.deposit)
+                }
                 val safeListing = if (isCurrentUserAdmin()) {
-                    listing
+                    listing.copy(deposit = normalizedDeposit.coerceIn(0, 5_000_000))
                 } else {
                     listing.copy(
+                        deposit = normalizedDeposit.coerceIn(0, 5_000_000),
                         ownerEmail = existing?.ownerEmail ?: listing.ownerEmail,
                         isVerified = existing?.isVerified ?: false
                     )

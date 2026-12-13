@@ -402,6 +402,9 @@ class FakeUserPreferencesStore(
     private val _dismissedNotificationIds = MutableStateFlow<Set<String>>(emptySet())
     override val dismissedNotificationIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _dismissedNotificationIds
 
+    private val _shownNotificationIds = MutableStateFlow<Set<String>>(emptySet())
+    override val shownNotificationIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _shownNotificationIds
+
     private val _lastDigestTimestamp = MutableStateFlow(0L)
     override val lastDigestTimestamp: kotlinx.coroutines.flow.StateFlow<Long> = _lastDigestTimestamp
 
@@ -413,6 +416,9 @@ class FakeUserPreferencesStore(
 
     private val _language = MutableStateFlow("English")
     override val preferredLanguage: kotlinx.coroutines.flow.StateFlow<String> = _language
+
+    private val _selectedDistrict = MutableStateFlow("")
+    override val selectedDistrict: kotlinx.coroutines.flow.StateFlow<String> = _selectedDistrict
 
     override suspend fun toggleFavorite(propertyId: String) {
         _favorites.update { current ->
@@ -452,9 +458,20 @@ class FakeUserPreferencesStore(
         _readNotificationIds.update { it + ids }
     }
 
+    override suspend fun markNotificationsShown(ids: Collection<String>) {
+        _shownNotificationIds.update { it + ids.filter { id -> id.isNotBlank() } }
+    }
+
     override suspend fun clearAllNotifications(ids: Collection<String>) {
-        _dismissedNotificationIds.update { it + ids }
+        val clean = ids.filter { it.isNotBlank() }
+        _dismissedNotificationIds.update { it + clean }
+        _shownNotificationIds.update { it + clean }
         _storedNotificationsJson.value = ""
+    }
+
+    override suspend fun restoreDismissedNotification(id: String) {
+        if (id.isBlank()) return
+        _dismissedNotificationIds.update { it - id }
     }
 
     override suspend fun setLastDigestTimestamp(timestamp: Long) {
@@ -471,6 +488,10 @@ class FakeUserPreferencesStore(
 
     override suspend fun setPreferredLanguage(language: String) {
         _language.value = language
+    }
+
+    override suspend fun setSelectedDistrict(district: String) {
+        _selectedDistrict.value = district.trim()
     }
 
     override suspend fun clearAccountSessionData() {

@@ -4,9 +4,9 @@ val mockListings = listOf(
     PropertyListing(
         title = "Premium Boys Stay near VBU",
         description = "Spacious double-bed room for students. 24/7 RO water and power backup.",
-        locality = "VBU Road",
+        locality = "VBU Road, Hazaribagh",
         rentPerMonth = 3500,
-        deposit = 3500,
+        deposit = 0,
         roomType = "Double Bed",
         roomsAvailable = 3,
         genderAllowed = "Boys",
@@ -23,9 +23,9 @@ val mockListings = listOf(
     PropertyListing(
         title = "Cozy Girls Hostel - Single Bed",
         description = "Safe and secure stay for girls with attached washroom.",
-        locality = "Korrah Chowk",
+        locality = "Korrah Chowk, Hazaribagh",
         rentPerMonth = 5000,
-        deposit = 5000,
+        deposit = 0,
         roomType = "Single Bed",
         roomsAvailable = 2,
         genderAllowed = "Girls",
@@ -42,7 +42,7 @@ val mockListings = listOf(
     PropertyListing(
         title = "2BHK Flat for Students (Self-cooking)",
         description = "Independent 2BHK flat ideal for a group of 3-4 students.",
-        locality = "Matwari",
+        locality = "Matwari, Hazaribagh",
         rentPerMonth = 8000,
         deposit = 8000,
         roomType = "2BHK",
@@ -61,9 +61,9 @@ val mockListings = listOf(
     PropertyListing(
         title = "Budget Single Bed in Babu Gaon",
         description = "Affordable single bed stay near coaching centers. Ideal for focused study.",
-        locality = "Babu Gaon",
+        locality = "Babu Gaon, Hazaribagh",
         rentPerMonth = 2500,
-        deposit = 2500,
+        deposit = 0,
         roomType = "Single Bed",
         roomsAvailable = 4,
         genderAllowed = "Boys",
@@ -80,7 +80,7 @@ val mockListings = listOf(
     PropertyListing(
         title = "Annada College 1BHK Girls Stay",
         description = "Walkable distance to Annada College. Includes breakfast and dinner.",
-        locality = "Boddom Bazar",
+        locality = "Boddom Bazar, Hazaribagh",
         rentPerMonth = 4500,
         deposit = 4500,
         roomType = "1BHK",

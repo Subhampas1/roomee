@@ -37,6 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.PropertyListing
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
+import com.example.data.effectiveDeposit
+import com.example.data.isBhkRoomType
 import com.example.data.normalizeGenderDisplay
 import com.example.data.normalizeRoomTypeDisplay
 import androidx.compose.ui.platform.testTag
@@ -44,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import com.example.R
 import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.components.StatusBadge
+import com.example.utils.JharkhandDistricts
 import com.example.viewmodel.RoomeeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1206,12 +1209,16 @@ fun AdminEditPropertyDialog(
     onSave: (PropertyListing) -> Unit
 ) {
     var title by remember { mutableStateOf(listing.title) }
+    val initialDistrict = remember(listing) { JharkhandDistricts.resolveDistrict(listing) }
+    var selectedDistrict by remember { mutableStateOf(initialDistrict) }
+    var districtExpanded by remember { mutableStateOf(false) }
     var locality by remember { mutableStateOf(listing.locality) }
     var rent by remember { mutableStateOf(listing.rentPerMonth.toString()) }
     var deposit by remember { mutableStateOf(listing.deposit.toString()) }
     var roomsAvailable by remember { mutableStateOf(listing.roomsAvailable.toString()) }
     var roomType by remember { mutableStateOf(normalizeRoomTypeDisplay(listing.roomType)) }
     var roomTypeExpanded by remember { mutableStateOf(false) }
+    val showDepositInput = isBhkRoomType(roomType)
     var genderAllowed by remember {
         mutableStateOf(normalizeGenderDisplay(listing.genderAllowed).ifBlank { "Boys" })
     }
@@ -1238,6 +1245,36 @@ fun AdminEditPropertyDialog(
                     label = { Text("Property Title") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                ExposedDropdownMenuBox(
+                    expanded = districtExpanded,
+                    onExpandedChange = { districtExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedDistrict,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("District (Jharkhand)") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = districtExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = districtExpanded,
+                        onDismissRequest = { districtExpanded = false }
+                    ) {
+                        JharkhandDistricts.names.forEach { dName ->
+                            DropdownMenuItem(
+                                text = { Text(dName) },
+                                onClick = {
+                                    selectedDistrict = dName
+                                    districtExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = locality,
                     onValueChange = { locality = it },
@@ -1252,13 +1289,15 @@ fun AdminEditPropertyDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = deposit,
-                        onValueChange = { deposit = it },
-                        label = { Text("Deposit (₹)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (showDepositInput) {
+                        OutlinedTextField(
+                            value = deposit,
+                            onValueChange = { deposit = it },
+                            label = { Text("Deposit (₹)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = roomsAvailable,
@@ -1285,11 +1324,14 @@ fun AdminEditPropertyDialog(
                             expanded = roomTypeExpanded,
                             onDismissRequest = { roomTypeExpanded = false }
                         ) {
-                            listOf("Single Bed", "Double Bed", "1BHK", "2BHK").forEach { option ->
+                            listOf("Single Bed", "Double Bed", "1BHK", "2BHK", "3BHK").forEach { option ->
                                 DropdownMenuItem(
                                     text = { Text(option) },
                                     onClick = {
                                         roomType = option
+                                        if (!isBhkRoomType(option)) {
+                                            deposit = "0"
+                                        }
                                         roomTypeExpanded = false
                                     }
                                 )
@@ -1367,15 +1409,19 @@ fun AdminEditPropertyDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val districtChanged = !selectedDistrict.equals(initialDistrict, ignoreCase = true)
+                    val districtMeta = JharkhandDistricts.findByNameOrAlias(selectedDistrict)
                     val updated = listing.copy(
                         title = title.trim(),
-                        locality = locality.trim(),
+                        locality = JharkhandDistricts.buildLocalityWithDistrict(locality, selectedDistrict),
                         rentPerMonth = rent.toIntOrNull()?.coerceAtLeast(0) ?: listing.rentPerMonth,
-                        deposit = deposit.toIntOrNull()?.coerceAtLeast(0) ?: listing.deposit,
+                        deposit = effectiveDeposit(roomType, deposit.toIntOrNull() ?: listing.deposit),
                         roomsAvailable = roomsAvailable.toIntOrNull()?.coerceAtLeast(1) ?: listing.roomsAvailable,
                         roomType = roomType.trim(),
                         genderAllowed = genderAllowed.trim(),
                         amenities = amenities.trim(),
+                        lat = if (districtChanged) (districtMeta?.lat ?: listing.lat) else listing.lat,
+                        lng = if (districtChanged) (districtMeta?.lng ?: listing.lng) else listing.lng,
                         ownerName = ownerName.trim(),
                         ownerPhone = ownerPhone.trim(),
                         description = description.trim(),

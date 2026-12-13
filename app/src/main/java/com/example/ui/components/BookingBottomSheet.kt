@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,15 +80,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.PropertyListing
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
+import com.example.data.isBhkRoomType
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.VerifiedEmeraldContainer
 import com.example.viewmodel.RoomeeViewModel
@@ -160,8 +162,10 @@ fun BookingBottomSheet(
     var isSubmitting by remember { mutableStateOf(false) }
     var confirmedRequest by remember { mutableStateOf<VisitRequest?>(null) }
 
+    val isBhk = isBhkRoomType(property.roomType)
+    val effectiveDeposit = if (isBhk) property.deposit else 0
     val monthlyRentTotal = property.rentPerMonth * roomsRequested
-    val moveInTotal = monthlyRentTotal + property.deposit
+    val moveInTotal = monthlyRentTotal + effectiveDeposit
 
     val sheetScrollState = rememberScrollState()
     LaunchedEffect(step) {
@@ -194,18 +198,12 @@ fun BookingBottomSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Reserve Your Stay",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = "Zero platform fee • Instant host alert",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = stringResource(R.string.reserve_your_stay),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(
                                     onClick = onDismissRequest,
                                     modifier = Modifier.size(48.dp)
@@ -291,11 +289,7 @@ fun BookingBottomSheet(
                                             shape = CircleShape
                                         ) {
                                             Text(
-                                                text = if (property.roomsAvailable > 0) {
-                                                    "${property.roomsAvailable} room${if (property.roomsAvailable > 1) "s" else ""} available"
-                                                } else {
-                                                    "Currently full • Visit requests open"
-                                                },
+                                                text = if (property.roomsAvailable > 0) "${property.roomsAvailable} Left" else "Full",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (property.roomsAvailable > 0) VerifiedEmerald else MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -306,30 +300,25 @@ fun BookingBottomSheet(
                             }
 
                             // Booking Type Segmented Switch
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Choose Booking Option",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    SegmentedButton(
-                                        selected = bookingType == "Book Room",
-                                        onClick = { if (property.roomsAvailable > 0) bookingType = "Book Room" },
-                                        enabled = property.roomsAvailable > 0,
-                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                                        icon = { Icon(Icons.Default.Hotel, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                    ) {
-                                        Text("Book Room")
-                                    }
-                                    SegmentedButton(
-                                        selected = bookingType == "Schedule Visit",
-                                        onClick = { bookingType = "Schedule Visit" },
-                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                                        icon = { Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                                    ) {
-                                        Text("Schedule Visit")
-                                    }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SegmentedButton(
+                                    selected = bookingType == "Book Room",
+                                    onClick = { if (property.roomsAvailable > 0) bookingType = "Book Room" },
+                                    enabled = property.roomsAvailable > 0,
+                                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                    modifier = Modifier.testTag("booking_option_book_room"),
+                                    icon = { Icon(Icons.Default.Hotel, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                ) {
+                                    Text(stringResource(R.string.book_room), maxLines = 1, softWrap = false)
+                                }
+                                SegmentedButton(
+                                    selected = bookingType == "Schedule Visit",
+                                    onClick = { bookingType = "Schedule Visit" },
+                                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                    modifier = Modifier.testTag("booking_option_schedule_visit"),
+                                    icon = { Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                ) {
+                                    Text(stringResource(R.string.schedule_visit), maxLines = 1, softWrap = false)
                                 }
                             }
 
@@ -369,29 +358,14 @@ fun BookingBottomSheet(
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column {
-                                                Text(
-                                                    text = if (bookingType == "Book Room") "Move-in Date" else "Selected Date",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    text = formattedDate,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
+                                        Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(modifier = Modifier.width(12.dp))
                                         Text(
-                                            text = "Change",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = formattedDate,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
@@ -439,14 +413,7 @@ fun BookingBottomSheet(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text("Rooms Needed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                            Text(
-                                                text = "Max $maxRooms available",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Text("Rooms Needed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(
                                                 onClick = { if (roomsRequested > 1) roomsRequested-- },
@@ -488,7 +455,7 @@ fun BookingBottomSheet(
                                     }
                                 }
 
-                                // Transparent Move-In Cost Card
+                                // Concise Cost Card (Deposit only for BHKs)
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.large,
@@ -499,21 +466,16 @@ fun BookingBottomSheet(
                                         modifier = Modifier.padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Estimated Move-In Breakdown",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        PriceRow("Monthly Rent ($roomsRequested × ₹${property.rentPerMonth})", "₹$monthlyRentTotal")
-                                        PriceRow("Refundable Security Deposit", "₹${property.deposit}")
-                                        PriceRow("Roomee Booking Fee", "₹0 (Free)")
+                                        PriceRow("${stringResource(R.string.monthly_rent)} ($roomsRequested × ₹${property.rentPerMonth})", "₹$monthlyRentTotal")
+                                        if (isBhk) {
+                                            PriceRow(stringResource(R.string.security_deposit), "₹$effectiveDeposit")
+                                        }
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("Payable to Host on Move-In", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                            Text("Total", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                             Text(
                                                 "₹$moveInTotal",
                                                 style = MaterialTheme.typography.titleMedium,
@@ -529,7 +491,7 @@ fun BookingBottomSheet(
                             OutlinedTextField(
                                 value = contactPhone,
                                 onValueChange = { contactPhone = it },
-                                label = { Text("Your Contact Number *") },
+                                label = { Text(stringResource(R.string.contact_number_required)) },
                                 leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
@@ -540,8 +502,7 @@ fun BookingBottomSheet(
                             OutlinedTextField(
                                 value = notes,
                                 onValueChange = { notes = it },
-                                label = { Text("Note for Host (Optional)") },
-                                placeholder = { Text("e.g. VBU student, quiet study preference") },
+                                label = { Text("Note (Optional)") },
                                 minLines = 2,
                                 maxLines = 3,
                                 modifier = Modifier.fillMaxWidth(),
@@ -557,7 +518,7 @@ fun BookingBottomSheet(
                                     .testTag("review_booking_button"),
                                 shape = MaterialTheme.shapes.large
                             ) {
-                                Text("Review Booking Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.review_booking), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -574,18 +535,11 @@ fun BookingBottomSheet(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to edit")
                                 }
-                                Column {
-                                    Text(
-                                        text = "Review & Confirm",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = "Verify details before sending to host",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = stringResource(R.string.review_and_confirm),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
 
                             Card(
@@ -599,7 +553,7 @@ fun BookingBottomSheet(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(property.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("${property.locality} • Hosted by ${property.ownerName.ifBlank { "Host" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(property.locality, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     SummaryLine("Request Type", bookingType)
                                     SummaryLine(if (bookingType == "Book Room") "Move-In Date" else "Visit Date", formattedDate)
@@ -607,30 +561,15 @@ fun BookingBottomSheet(
                                         SummaryLine("Time Slot", selectedTimeSlot)
                                     } else {
                                         SummaryLine("Rooms & Duration", "$roomsRequested Room(s) • $stayDurationMonths Mo")
-                                        SummaryLine("Estimated Move-In", "₹$moveInTotal (₹$monthlyRentTotal rent + ₹${property.deposit} deposit)")
+                                        SummaryLine(
+                                            "Total",
+                                            if (isBhk) "₹$moveInTotal (₹$monthlyRentTotal + ₹$effectiveDeposit)" else "₹$moveInTotal"
+                                        )
                                     }
                                     SummaryLine("Contact Phone", contactPhone.trim())
                                     if (notes.isNotBlank()) {
-                                        SummaryLine("Note to Host", notes.trim())
+                                        SummaryLine("Note", notes.trim())
                                     }
-                                }
-                            }
-
-                            Surface(
-                                color = VerifiedEmeraldContainer,
-                                shape = MaterialTheme.shapes.medium
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Shield, contentDescription = null, tint = VerifiedEmerald, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Free cancellation anytime while your request is awaiting host confirmation. No online payment required.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = VerifiedEmerald
-                                    )
                                 }
                             }
 
@@ -673,7 +612,7 @@ fun BookingBottomSheet(
                                     Text("Sending Request...")
                                 } else {
                                     Text(
-                                        text = if (bookingType == "Book Room") "Send Room Reservation" else "Confirm Visit Request",
+                                        text = stringResource(if (bookingType == "Book Room") R.string.send_room_reservation else R.string.confirm_visit_request),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -717,7 +656,7 @@ fun BookingBottomSheet(
                             }
 
                             Text(
-                                text = if (bookingType == "Book Room") "Reservation Request Sent!" else "Visit Request Sent!",
+                                text = stringResource(if (bookingType == "Book Room") R.string.reservation_sent_title else R.string.visit_sent_title),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 textAlign = TextAlign.Center
@@ -729,7 +668,7 @@ fun BookingBottomSheet(
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = "Booking Ref: #$code",
+                                        text = "#$code",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -739,7 +678,7 @@ fun BookingBottomSheet(
                             }
 
                             Text(
-                                text = "The host for ${property.title} has received your request for $formattedDate${if (bookingType == "Schedule Visit") " at $selectedTimeSlot" else ""}. Track live approval in your Bookings tab.",
+                                text = "$formattedDate${if (bookingType == "Schedule Visit") " • $selectedTimeSlot" else ""}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -756,7 +695,7 @@ fun BookingBottomSheet(
                                     modifier = Modifier.weight(1f).height(50.dp),
                                     shape = MaterialTheme.shapes.large
                                 ) {
-                                    Text("Done")
+                                    Text(stringResource(R.string.done_cta))
                                 }
                                 if (onViewBookings != null) {
                                     Button(
@@ -769,7 +708,7 @@ fun BookingBottomSheet(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                                     ) {
-                                        Text("View Bookings", fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.view_bookings), fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }

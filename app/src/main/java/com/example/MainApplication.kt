@@ -10,22 +10,30 @@ import com.example.notifications.RoomeeNotificationHelper
 import com.example.notifications.RoomeeUpdatesWorker
 import com.example.utils.DataStoreUserPreferences
 import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class MainApplication : Application(), ImageLoaderFactory {
+    private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         FirebaseApp.initializeApp(this)
         RoomeeNotificationHelper.createNotificationChannels(this)
-        runCatching {
-            val prefs = DataStoreUserPreferences(this)
-            FcmPushManager.syncTopicSubscriptions(
-                bookingAlerts = prefs.bookingAlertsEnabled.value,
-                newListingAlerts = prefs.newListingAlertsEnabled.value,
-                messageAlerts = prefs.messageAlertsEnabled.value,
-                periodicUpdates = prefs.periodicUpdatesEnabled.value
-            )
-            if (prefs.periodicUpdatesEnabled.value) {
-                RoomeeUpdatesWorker.schedulePeriodicUpdates(this)
+        appStartupScope.launch {
+            runCatching {
+                val prefs = DataStoreUserPreferences(this@MainApplication)
+                FcmPushManager.syncTopicSubscriptions(
+                    bookingAlerts = prefs.bookingAlertsEnabled.value,
+                    newListingAlerts = prefs.newListingAlertsEnabled.value,
+                    messageAlerts = prefs.messageAlertsEnabled.value,
+                    periodicUpdates = prefs.periodicUpdatesEnabled.value
+                )
+                if (prefs.periodicUpdatesEnabled.value) {
+                    RoomeeUpdatesWorker.schedulePeriodicUpdates(this@MainApplication)
+                }
             }
         }
     }

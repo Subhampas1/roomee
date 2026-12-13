@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -71,6 +72,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -91,6 +93,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -100,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.PropertyListing
 import com.example.data.VisitRequest
+import com.example.data.isBhkRoomType
 import com.example.ui.components.AuthBottomSheet
 import com.example.ui.components.ChatSheet
 import com.example.ui.components.RoomeeAsyncImage
@@ -110,6 +114,7 @@ import com.example.ui.theme.VerifiedEmerald
 import com.example.viewmodel.RoomeeViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -574,9 +579,23 @@ fun BookingsScreen(
                 }
             } else {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val pullToRefreshState = rememberPullToRefreshState()
+                    var refreshRequestCount by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(isRefreshing, refreshRequestCount) {
+                        if (!isRefreshing) {
+                            yield()
+                            if (!isRefreshing && pullToRefreshState.distanceFraction > 0f) {
+                                pullToRefreshState.animateToHidden()
+                            }
+                        }
+                    }
                     PullToRefreshBox(
                         isRefreshing = isRefreshing,
-                        onRefresh = { viewModel.refreshListings() },
+                        onRefresh = {
+                            refreshRequestCount++
+                            viewModel.refreshListings()
+                        },
+                        state = pullToRefreshState,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         LazyColumn(
@@ -914,14 +933,21 @@ fun BookingPassCard(
                     }
 
                     if (isRoomBooking && rent > 0) {
-                        val totalMoveIn = rent * request.roomsRequested + deposit
+                        val showDepositLine = (listing == null && deposit > 0) ||
+                            (listing != null && isBhkRoomType(listing.roomType) && deposit > 0)
+                        val effectiveDeposit = if (showDepositLine) deposit else 0
+                        val totalMoveIn = rent * request.roomsRequested + effectiveDeposit
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Rent ₹${rent * request.roomsRequested}/mo + Deposit ₹$deposit",
+                                text = if (showDepositLine) {
+                                    "Rent ₹${rent * request.roomsRequested}/mo + Deposit ₹$effectiveDeposit"
+                                } else {
+                                    "Rent ₹${rent * request.roomsRequested}/mo"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1040,9 +1066,14 @@ fun BookingPassCard(
                         shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Call Applicant")
+                        Text(
+                            text = stringResource(R.string.call_applicant_cta),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

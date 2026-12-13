@@ -35,8 +35,6 @@ object RoomeeUpdatesDigestEngine {
         nowMs: Long = System.currentTimeMillis()
     ): AppNotification? {
         val availableListings = listings.filter { it.roomsAvailable > 0 }
-        val verifiedCount = availableListings.count { it.isVerified }
-        val localitiesCount = availableListings.map { it.locality.trim() }.filter { it.isNotBlank() }.distinct().size
 
         val cleanEmail = userEmail?.trim()?.lowercase().orEmpty()
         val pendingRequests = if (cleanEmail.isBlank()) {
@@ -53,22 +51,29 @@ object RoomeeUpdatesDigestEngine {
         val latestAnnouncement = announcements.maxByOrNull { it.createdAt }
         val spotlightStay = availableListings.firstOrNull { it.isVerified } ?: availableListings.firstOrNull()
 
-        if (availableListings.isEmpty() && pendingRequests.isEmpty() && latestAnnouncement == null) {
+        if (availableListings.isEmpty() && pendingRequests.isEmpty() && acceptedRequests.isEmpty() && latestAnnouncement == null) {
             return null
         }
 
-        val parts = mutableListOf<String>()
-        if (pendingRequests.isNotEmpty()) {
-            parts.add("${pendingRequests.size} pending request(s) awaiting review")
-        }
-        if (acceptedRequests.isNotEmpty()) {
-            parts.add("${acceptedRequests.size} confirmed booking(s)")
-        }
-        if (availableListings.isNotEmpty()) {
-            parts.add("${availableListings.size} rooms open ($verifiedCount verified) across ${localitiesCount.coerceAtLeast(1)} areas")
-        }
-        if (spotlightStay != null) {
-            parts.add("Featured: ${spotlightStay.title} (${normalizeRoomTypeDisplay(spotlightStay.roomType)}) at ₹${spotlightStay.rentPerMonth}/mo")
+        val pendingCount = pendingRequests.size
+        val acceptedCount = acceptedRequests.size
+        val roomsCount = availableListings.size
+
+        val message = when {
+            pendingCount > 0 && roomsCount > 0 ->
+                "$pendingCount pending request${if (pendingCount == 1) "" else "s"} • $roomsCount room${if (roomsCount == 1) "" else "s"} open"
+            pendingCount > 0 ->
+                "$pendingCount pending request${if (pendingCount == 1) "" else "s"}"
+            acceptedCount > 0 && roomsCount > 0 ->
+                "$acceptedCount confirmed booking${if (acceptedCount == 1) "" else "s"} • $roomsCount room${if (roomsCount == 1) "" else "s"} open"
+            acceptedCount > 0 ->
+                "$acceptedCount confirmed booking${if (acceptedCount == 1) "" else "s"}"
+            spotlightStay != null ->
+                "${spotlightStay.title} • ₹${spotlightStay.rentPerMonth}/mo • ${normalizeRoomTypeDisplay(spotlightStay.roomType)}"
+            latestAnnouncement != null ->
+                latestAnnouncement.title.trim().take(80)
+            else ->
+                "$roomsCount room${if (roomsCount == 1) "" else "s"} available"
         }
 
         val targetType = when {
@@ -78,11 +83,17 @@ object RoomeeUpdatesDigestEngine {
         }
         val targetId = if (targetType == NotificationTargetType.PROPERTY) spotlightStay?.id.orEmpty() else ""
 
-        val bucket = nowMs / TimeUnit.MINUTES.toMillis(15)
+        val title = "Roomee Digest"
+        val contentFingerprint = listOf(
+            title,
+            message,
+            targetType.name,
+            targetId
+        ).joinToString("|").hashCode().toUInt().toString(16)
         return AppNotification(
-            id = "digest_$bucket",
-            title = "Roomee Stay & Booking Digest",
-            message = parts.joinToString(" • "),
+            id = "digest_$contentFingerprint",
+            title = title,
+            message = message,
             category = NotificationCategory.REGULAR_UPDATE,
             targetType = targetType,
             targetId = targetId,
@@ -99,6 +110,7 @@ class RoomeeUpdatesWorker(
 
     override suspend fun doWork(): Result {
         val prefs = DataStoreUserPreferences(applicationContext)
+        prefs.awaitLoaded()
         val notifier = AndroidSystemNotifier(applicationContext)
         val now = System.currentTimeMillis()
 
@@ -108,6 +120,19 @@ class RoomeeUpdatesWorker(
         val lastDigestTs = prefs.lastDigestTimestamp.value
         val existing = NotificationJsonCodec.decode(prefs.storedNotificationsJson.value)
         val dismissedIds = prefs.dismissedNotificationIds.value
+        val readIds = prefs.readNotificationIds.value
+        val shownIds = prefs.shownNotificationIds.value
+
+        fun isAlreadyHandled(notif: AppNotification): Boolean {
+            val key = RoomeeNotificationHelper.dedupeKey(notif)
+            return notif.id in shownIds ||
+                key in shownIds ||
+                notif.id in readIds ||
+                notif.id in dismissedIds ||
+                existing.any {
+                    it.id == notif.id || RoomeeNotificationHelper.dedupeKey(it) == key
+                }
+        }
 
         if (!periodicEnabled && !bookingAlertsEnabled && !newListingAlertsEnabled) {
             return Result.success()
@@ -172,19 +197,17 @@ class RoomeeUpdatesWorker(
                 announcements
                     .filter { it.createdAt > lastDigestTs && it.title.isNotBlank() }
                     .forEach { ann ->
-                        val notifId = "ann_${ann.id}"
-                        if (notifId !in dismissedIds && existing.none { it.id == notifId }) {
-                            newlyGenerated.add(
-                                AppNotification(
-                                    id = notifId,
-                                    title = ann.title,
-                                    message = ann.message,
-                                    category = NotificationCategory.REGULAR_UPDATE,
-                                    targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
-                                    targetId = ann.targetPropertyId,
-                                    timestamp = ann.createdAt.takeIf { it > 0L } ?: now
-                                )
-                            )
+                        val notif = AppNotification(
+                            id = "ann_${ann.id}",
+                            title = ann.title.trim(),
+                            message = ann.message.trim(),
+                            category = NotificationCategory.REGULAR_UPDATE,
+                            targetType = if (ann.targetPropertyId.isNotBlank()) NotificationTargetType.PROPERTY else NotificationTargetType.NONE,
+                            targetId = ann.targetPropertyId,
+                            timestamp = ann.createdAt.takeIf { it > 0L } ?: now
+                        )
+                        if (!isAlreadyHandled(notif)) {
+                            newlyGenerated.add(notif)
                         }
                     }
             }
@@ -194,25 +217,28 @@ class RoomeeUpdatesWorker(
                 visitRequests
                     .filter { it.updatedAt > lastDigestTs && it.status in listOf("Accepted", "Rejected") }
                     .forEach { req ->
-                        val notifId = "req_${req.id}_${req.status}_${req.updatedAt}"
-                        if (notifId !in dismissedIds && existing.none { it.id == notifId }) {
-                            val title = if (req.status == "Accepted") {
-                                "${req.bookingType} Confirmed"
-                            } else {
-                                "${req.bookingType} Update"
-                            }
-                            val body = "${req.propertyTitle} (${req.date}) is now ${req.status}."
-                            newlyGenerated.add(
-                                AppNotification(
-                                    id = notifId,
-                                    title = title,
-                                    message = body,
-                                    category = NotificationCategory.BOOKING_CONFIRMATION,
-                                    targetType = NotificationTargetType.BOOKINGS,
-                                    targetId = req.propertyId,
-                                    timestamp = req.updatedAt.takeIf { it > 0L } ?: now
-                                )
-                            )
+                        val title = if (req.status == "Accepted") {
+                            "${req.bookingType} Confirmed"
+                        } else {
+                            "${req.bookingType} Declined"
+                        }
+                        val codePart = if (req.status == "Accepted" && req.bookingCode.isNotBlank()) {
+                            " • #${req.bookingCode}"
+                        } else {
+                            ""
+                        }
+                        val body = "${req.propertyTitle} • ${req.date}$codePart"
+                        val notif = AppNotification(
+                            id = "req_${req.id}_${req.status}_${req.updatedAt}",
+                            title = title,
+                            message = body,
+                            category = NotificationCategory.BOOKING_CONFIRMATION,
+                            targetType = NotificationTargetType.BOOKINGS,
+                            targetId = req.propertyId,
+                            timestamp = req.updatedAt.takeIf { it > 0L } ?: now
+                        )
+                        if (!isAlreadyHandled(notif)) {
+                            newlyGenerated.add(notif)
                         }
                     }
             }
@@ -226,18 +252,27 @@ class RoomeeUpdatesWorker(
                     userEmail = userEmail,
                     nowMs = now
                 )
-                if (digest != null && digest.id !in dismissedIds && existing.none { it.id == digest.id }) {
+                if (digest != null && !isAlreadyHandled(digest)) {
                     newlyGenerated.add(digest)
                 }
             }
 
             if (newlyGenerated.isNotEmpty()) {
-                val merged = (newlyGenerated + existing)
+                val hasNewDigest = newlyGenerated.any { it.id.startsWith("digest_") }
+                val filteredExisting = if (hasNewDigest) {
+                    existing.filterNot { it.id.startsWith("digest_") }
+                } else {
+                    existing
+                }
+                val merged = (newlyGenerated + filteredExisting)
                     .distinctBy { it.id }
                     .sortedByDescending { it.timestamp }
                     .take(50)
                 prefs.saveNotificationsJson(NotificationJsonCodec.encode(merged))
-                newlyGenerated.take(3).forEach { notifier.notify(it) }
+                val toNotify = newlyGenerated.take(3)
+                val shownKeys = toNotify.flatMap { listOf(it.id, RoomeeNotificationHelper.dedupeKey(it)) }
+                prefs.markNotificationsShown(shownKeys)
+                toNotify.forEach { notifier.notify(it) }
             }
             prefs.setLastDigestTimestamp(now)
             Result.success()

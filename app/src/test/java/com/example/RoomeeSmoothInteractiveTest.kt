@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -114,9 +115,26 @@ class RoomeeSmoothInteractiveTest {
         assertEquals(setOf("prop_1"), vm.favoritePropertyIds.value)
         assertEquals(ThemePreference.DARK, vm.themePreference.value)
 
-        // Pull-to-refresh delegates to repository when online
+        // Pull-to-refresh delegates to repository when online and clears isRefreshing
         vm.refreshListings()
         advanceUntilIdle()
+        assertEquals(1, repo.refreshCallCount)
+        assertFalse(vm.isRefreshing.value)
+
+        // Offline refresh must not leave isRefreshing stuck true
+        val offlineMonitor = FakeNetworkMonitor(false)
+        val offlineVm = RoomeeViewModel(
+            application = app,
+            repository = repo,
+            authProvider = FakeAuthSessionProvider(),
+            imageUploader = FakeImageUploader(),
+            initialLoadingDelayMs = 0L,
+            networkMonitor = offlineMonitor,
+            preferencesStore = prefs
+        )
+        offlineVm.refreshListings()
+        advanceUntilIdle()
+        assertFalse(offlineVm.isRefreshing.value)
         assertEquals(1, repo.refreshCallCount)
     }
 

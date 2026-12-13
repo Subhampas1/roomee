@@ -4,6 +4,7 @@ package com.example
 
 import android.app.Application
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -114,9 +115,14 @@ class RoomeeUiCujTest {
             }
         }
 
-        // Open BookingBottomSheet
+        // Single CTA beforehand (no separate Visit button on bottom bar)
+        composeTestRule.onAllNodesWithText("Visit").assertCountEquals(0)
+
+        // Open BookingBottomSheet by tapping Book Room -> then show Book Room vs Schedule Visit options
         composeTestRule.onNodeWithTag("request_to_book_button").performClick()
         composeTestRule.onNodeWithText("Reserve Your Stay").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("booking_option_book_room").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("booking_option_schedule_visit").assertIsDisplayed()
 
         // Review button is disabled until valid phone number is entered
         composeTestRule.onNodeWithTag("review_booking_button").performScrollTo().assertIsNotEnabled()

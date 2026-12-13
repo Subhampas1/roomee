@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Bathtub
 import androidx.compose.material.icons.filled.Bed
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventAvailable
@@ -52,10 +53,9 @@ import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.NearMe
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -71,6 +71,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -105,12 +107,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.VisitRequest
+import com.example.data.isBhkRoomType
 import com.example.data.normalizeGenderDisplay
 import com.example.data.normalizeRoomTypeDisplay
 import com.example.ui.components.AuthBottomSheet
@@ -120,6 +124,7 @@ import com.example.ui.components.FavoriteHeartButton
 import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.VerifiedEmeraldContainer
+import com.example.utils.JharkhandDistricts
 import com.example.utils.LocationUtils
 import com.example.viewmodel.RoomeeViewModel
 import kotlinx.coroutines.launch
@@ -242,6 +247,8 @@ fun PropertyDetailsScreen(
         list.distinct()
     }
 
+    val isBhk = isBhkRoomType(property.roomType)
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -276,56 +283,37 @@ fun PropertyDetailsScreen(
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
-                        Text(
-                            text = if (property.roomsAvailable > 0) "No booking fee • Deposit ₹${property.deposit}" else "Schedule visit / waitlist",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (property.roomsAvailable > 0) {
-                            OutlinedButton(
-                                onClick = {
-                                    bookingInitialMode = "Schedule Visit"
-                                    if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
-                                        showBookingSheet = true
-                                    } else {
-                                        pendingAction = "book"
-                                        showAuthSheet = true
-                                    }
-                                },
-                                modifier = Modifier.height(48.dp),
-                                shape = MaterialTheme.shapes.large,
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Visit")
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                bookingInitialMode = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit"
-                                if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
-                                    showBookingSheet = true
-                                } else {
-                                    pendingAction = "book"
-                                    showAuthSheet = true
-                                }
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("request_to_book_button"),
-                            shape = MaterialTheme.shapes.large,
-                            contentPadding = PaddingValues(horizontal = 18.dp)
-                        ) {
+                        if (isBhk && property.deposit > 0) {
                             Text(
-                                text = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit",
-                                fontWeight = FontWeight.Bold
+                                text = "${stringResource(R.string.deposit_short)} ₹${property.deposit}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+
+                    Button(
+                        onClick = {
+                            bookingInitialMode = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit"
+                            if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
+                                showBookingSheet = true
+                            } else {
+                                pendingAction = "book"
+                                showAuthSheet = true
+                            }
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("request_to_book_button"),
+                        shape = MaterialTheme.shapes.large,
+                        contentPadding = PaddingValues(horizontal = 22.dp)
+                    ) {
+                        Text(
+                            text = stringResource(if (property.roomsAvailable > 0) R.string.book_room else R.string.schedule_visit),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -484,7 +472,7 @@ fun PropertyDetailsScreen(
                             ) {
                                 Icon(Icons.Default.Verified, contentDescription = null, tint = VerifiedEmerald, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Verified Stay", style = MaterialTheme.typography.labelSmall, color = VerifiedEmerald)
+                                Text(stringResource(R.string.verified_label), style = MaterialTheme.typography.labelSmall, color = VerifiedEmerald)
                             }
                         }
                     }
@@ -493,7 +481,7 @@ fun PropertyDetailsScreen(
                         shape = CircleShape
                     ) {
                         Text(
-                            text = if (property.roomsAvailable > 0) "${property.roomsAvailable} Room(s) Left" else "Full • Waitlist",
+                            text = if (property.roomsAvailable > 0) "${property.roomsAvailable} Left" else "Full",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (property.roomsAvailable > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -580,55 +568,93 @@ fun PropertyDetailsScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = property.locality,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = property.locality,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalIconButton(
+                        onClick = {
+                            LocationUtils.openInMaps(
+                                context = context,
+                                title = property.title,
+                                locality = property.locality,
+                                lat = property.lat,
+                                lng = property.lng
+                            )
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("details_view_in_map_button"),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Map,
+                            contentDescription = stringResource(R.string.view_in_map),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
-                val landmarks = remember(property.lat, property.lng) {
-                    listOf(
-                        "VBU" to LocationUtils.calculateDistance(24.0110, 85.3620, property.lat, property.lng),
-                        "St. Columba's" to LocationUtils.calculateDistance(23.9985, 85.3582, property.lat, property.lng),
-                        "Annada College" to LocationUtils.calculateDistance(23.9900, 85.3595, property.lat, property.lng)
-                    ).sortedBy { it.second }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    landmarks.forEach { (name, km) ->
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                if (JharkhandDistricts.resolveDistrict(property) == "Hazaribagh") {
+                    val landmarks = remember(property.lat, property.lng) {
+                        listOf(
+                            "VBU" to LocationUtils.calculateDistance(24.0110, 85.3620, property.lat, property.lng),
+                            "St. Columba's" to LocationUtils.calculateDistance(23.9985, 85.3582, property.lat, property.lng),
+                            "Annada College" to LocationUtils.calculateDistance(23.9900, 85.3595, property.lat, property.lng)
+                        ).sortedBy { it.second }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        landmarks.forEach { (name, km) ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
                             ) {
-                                Icon(
-                                    Icons.Default.NearMe,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "$name • ${String.format(Locale.US, "%.1f", km)} km",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.NearMe,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "$name • ${String.format(Locale.US, "%.1f", km)} km",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     }
@@ -638,26 +664,26 @@ fun PropertyDetailsScreen(
 
                 // Specs Grid Cards
                 val normalizedRoomType = normalizeRoomTypeDisplay(property.roomType)
-                val normalizedGender = normalizeGenderDisplay(property.genderAllowed).ifBlank { "All Stays" }
+                val normalizedGender = normalizeGenderDisplay(property.genderAllowed).ifBlank { stringResource(R.string.all_stays) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SpecTile(
                         icon = Icons.Default.MeetingRoom,
-                        label = "Type",
+                        label = stringResource(R.string.type_label),
                         value = normalizedRoomType,
                         modifier = Modifier.weight(1f)
                     )
                     SpecTile(
                         icon = Icons.Default.Bed,
-                        label = "Available",
-                        value = "${property.roomsAvailable} Room(s)",
+                        label = stringResource(R.string.available_label),
+                        value = "${property.roomsAvailable}",
                         modifier = Modifier.weight(1f)
                     )
                     SpecTile(
                         icon = Icons.Default.Wc,
-                        label = "Preference",
+                        label = stringResource(R.string.preference_label),
                         value = normalizedGender,
                         modifier = Modifier.weight(1f)
                     )
@@ -665,7 +691,7 @@ fun PropertyDetailsScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Move-In Transparency Card
+                // Concise Rent Card (Security Deposit shown for BHKs only)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
@@ -676,44 +702,39 @@ fun PropertyDetailsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.AttachMoney, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Rent & Deposit Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Monthly Rent", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.monthly_rent), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("₹${property.rentPerMonth}/mo", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Refundable Security Deposit", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("₹${property.deposit}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Booking & Platform Fee", style = MaterialTheme.typography.bodyMedium, color = VerifiedEmerald)
-                            Text("₹0 (Free)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = VerifiedEmerald)
+                        if (isBhk) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(stringResource(R.string.security_deposit), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("₹${property.deposit}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                if (property.description.isNotBlank()) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Text(
+                        text = stringResource(R.string.about_this_stay),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = property.description,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
                 Text(
-                    text = "About this stay",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = property.description.ifBlank { "Well-maintained accommodation in ${property.locality} with convenient access to nearby colleges and essentials." },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = "Amenities",
+                    text = stringResource(R.string.amenities_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -748,11 +769,11 @@ fun PropertyDetailsScreen(
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Host Section
                 Text(
-                    text = "Hosted by",
+                    text = stringResource(R.string.hosted_by),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -784,7 +805,7 @@ fun PropertyDetailsScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = property.ownerName.ifBlank { "Verified Host" },
+                                    text = property.ownerName.ifBlank { stringResource(R.string.verified_host) },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -792,7 +813,7 @@ fun PropertyDetailsScreen(
                                     Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(14.dp), tint = VerifiedEmerald)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Identity Verified Host",
+                                        text = stringResource(R.string.verified_host),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -802,32 +823,6 @@ fun PropertyDetailsScreen(
 
                         val isOwnerViewing = !currentUserEmail.isNullOrBlank() &&
                             property.ownerEmail.equals(currentUserEmail, ignoreCase = true)
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.host_privacy_note),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
 
                         Spacer(modifier = Modifier.height(14.dp))
 
@@ -876,7 +871,12 @@ fun PropertyDetailsScreen(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Message")
+                                    Text(
+                                        text = stringResource(R.string.message_cta),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 OutlinedButton(
@@ -894,9 +894,14 @@ fun PropertyDetailsScreen(
                                         .testTag("details_request_call_button"),
                                     shape = MaterialTheme.shapes.medium
                                 ) {
-                                    Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.request_call_cta))
+                                    Text(
+                                        text = stringResource(R.string.request_call_cta),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -1030,14 +1035,14 @@ fun PropertyDetailsScreen(
             onDismissRequest = { confirmedCallbackRequest = null },
             title = { Text("Callback Request Sent!", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Your mobile number (${created.requesterPhone}) has been shared securely with ${property.ownerName.ifBlank { "the host" }}.",
+                        text = created.requesterPhone,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (created.bookingCode.isNotBlank()) {
                         Text(
-                            text = "Reference: #${created.bookingCode} • ${created.timeSlot}",
+                            text = "#${created.bookingCode} • ${created.timeSlot}",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
@@ -1330,17 +1335,6 @@ private fun CallbackRequestDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                ) {
-                    Text(
-                        text = "Your mobile number will be shared with $hostName so they can call you directly. Host phone numbers stay private.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
 
                 OutlinedTextField(
                     value = phone,

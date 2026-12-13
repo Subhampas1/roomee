@@ -1,7 +1,11 @@
 @file:OptIn(ExperimentalSharedTransitionApi::class)
 package com.example.ui.screens
 
+import android.Manifest
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -48,16 +52,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Bed
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -74,6 +83,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -83,15 +93,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.yield
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +114,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -129,6 +143,8 @@ import com.example.ui.theme.LocalRoomeeDarkTheme
 import com.example.ui.theme.Primary
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.VerifiedEmeraldContainer
+import com.example.utils.JharkhandDistricts
+import com.example.utils.LocationUtils
 import com.example.viewmodel.RoomeeViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -190,8 +206,10 @@ fun HomeScreen(
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
     val pageLimit by viewModel.listingsPageLimit.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val allListingsRaw by viewModel.allListingsRaw.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoritePropertyIds.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     val genderOptions = listOf("All", "Boys", "Girls")
     val roomTypeOptions = listOf("All", "Single Bed", "Double Bed", "1BHK", "2BHK")
@@ -211,6 +229,7 @@ fun HomeScreen(
     val listState = rememberLazyListState()
 
     var showFilters by remember { mutableStateOf(false) }
+    var showDistrictSheet by remember { mutableStateOf(false) }
     var showQuickBudgetBar by remember { mutableStateOf(false) }
     var selectedPropertyId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -229,6 +248,7 @@ fun HomeScreen(
             } else {
                 property.title.contains(searchQuery, ignoreCase = true) ||
                     property.locality.contains(searchQuery, ignoreCase = true) ||
+                    JharkhandDistricts.resolveDistrict(property).contains(searchQuery, ignoreCase = true) ||
                     property.description.contains(searchQuery, ignoreCase = true) ||
                     property.roomType.contains(searchQuery, ignoreCase = true) ||
                     property.amenities.contains(searchQuery, ignoreCase = true)
@@ -321,10 +341,10 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Roomee",
+                                text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = headerContentColor
@@ -346,11 +366,38 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        Text(
-                            text = "Curated student stays & rooms",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = headerContentColor.copy(alpha = 0.78f)
-                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { showDistrictSheet = true }
+                                .padding(horizontal = 2.dp, vertical = 3.dp)
+                                .testTag("home_district_selector"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = stringResource(R.string.select_jharkhand_district),
+                                tint = headerContentColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = JharkhandDistricts.findByNameOrAlias(filterState.district)?.name
+                                    ?: JharkhandDistricts.DEFAULT_DISTRICT,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = headerContentColor.copy(alpha = 0.9f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = headerContentColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
 
                     IconButton(
@@ -406,7 +453,7 @@ fun HomeScreen(
                     TextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search VBU, Matwari, Single Bed, 1BHK...") },
+                        placeholder = { Text(stringResource(R.string.search_stays_placeholder)) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty() || isSearchActive) {
@@ -466,8 +513,9 @@ fun HomeScreen(
             }
 
             val isBudgetActive = filterState.minPrice > 0f || filterState.maxPrice < 25000f
+            val budgetLabelDefault = stringResource(R.string.budget_label)
             val budgetChipLabel = if (!isBudgetActive) {
-                "Budget"
+                budgetLabelDefault
             } else {
                 "₹${filterState.minPrice.toInt()}–₹${filterState.maxPrice.toInt()}"
             }
@@ -481,13 +529,18 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(listOf("All", "Boys", "Girls")) { gender ->
+                    val labelText = when (gender) {
+                        "Boys" -> stringResource(R.string.boys)
+                        "Girls" -> stringResource(R.string.girls)
+                        else -> stringResource(R.string.all_stays)
+                    }
                     FilterChip(
                         selected = filterState.gender == gender,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             viewModel.updateFilter { it.copy(gender = gender) }
                         },
-                        label = { Text(if (gender == "All") "All Stays" else gender) }
+                        label = { Text(labelText) }
                     )
                 }
                 item {
@@ -525,10 +578,11 @@ fun HomeScreen(
                         leadingIcon = {
                             Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text("Verified") }
+                        label = { Text(stringResource(R.string.verified_label)) }
                     )
                 }
                 item {
+                    val savedLabel = stringResource(R.string.saved_label)
                     FilterChip(
                         selected = savedOnly,
                         onClick = {
@@ -543,7 +597,7 @@ fun HomeScreen(
                             )
                         },
                         label = {
-                            Text(if (favoriteIds.isNotEmpty()) "Saved (${favoriteIds.size})" else "Saved")
+                            Text(if (favoriteIds.isNotEmpty()) "$savedLabel (${favoriteIds.size})" else savedLabel)
                         },
                         modifier = Modifier.testTag("chip_saved_stays")
                     )
@@ -558,7 +612,7 @@ fun HomeScreen(
                         leadingIcon = {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text("Available") }
+                        label = { Text(stringResource(R.string.available_label)) }
                     )
                 }
             }
@@ -692,6 +746,17 @@ fun HomeScreen(
 
             // Listings Feed
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val pullToRefreshState = rememberPullToRefreshState()
+                var refreshRequestCount by remember { mutableIntStateOf(0) }
+                LaunchedEffect(isRefreshing, refreshRequestCount) {
+                    if (!isRefreshing) {
+                        yield()
+                        if (!isRefreshing && pullToRefreshState.distanceFraction > 0f) {
+                            pullToRefreshState.animateToHidden()
+                        }
+                    }
+                }
+
                 if (isLoading) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -702,73 +767,84 @@ fun HomeScreen(
                             SkeletonPropertyCard()
                         }
                     }
-                } else if (filteredListings.isEmpty()) {
-                    val isSavedEmpty = savedOnly && favoriteIds.isEmpty()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(54.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Icon(
-                                    imageVector = if (isSavedEmpty) Icons.Default.FavoriteBorder else Icons.Default.SearchOff,
-                                    contentDescription = null,
-                                    modifier = Modifier.padding(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Text(
-                                text = if (isSavedEmpty) {
-                                    stringResource(R.string.saved_stays_empty_title)
-                                } else {
-                                    "No matching stays found"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = if (isSavedEmpty) {
-                                    stringResource(R.string.saved_stays_empty_subtitle)
-                                } else {
-                                    "Try clearing your filters or searching a different locality."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    searchQuery = ""
-                                    verifiedOnly = false
-                                    savedOnly = false
-                                    availableOnly = false
-                                    showQuickBudgetBar = false
-                                    viewModel.clearFilters()
-                                },
-                                shape = MaterialTheme.shapes.large
-                            ) {
-                                Text(if (isSavedEmpty) "Explore All Stays" else "Reset All Filters")
-                            }
-                        }
-                    }
                 } else {
                     PullToRefreshBox(
                         isRefreshing = isRefreshing,
-                        onRefresh = { viewModel.refreshListings() },
+                        onRefresh = {
+                            refreshRequestCount++
+                            viewModel.refreshListings()
+                        },
+                        state = pullToRefreshState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        LazyColumn(
+                        if (filteredListings.isEmpty()) {
+                            val isSavedEmpty = savedOnly && favoriteIds.isEmpty()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(54.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSavedEmpty) Icons.Default.FavoriteBorder else Icons.Default.SearchOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(14.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isSavedEmpty) {
+                                            stringResource(R.string.saved_stays_empty_title)
+                                        } else {
+                                            stringResource(R.string.no_matching_stays)
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (isSavedEmpty) {
+                                            stringResource(R.string.saved_stays_empty_subtitle)
+                                        } else {
+                                            stringResource(R.string.try_clearing_filters)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            verifiedOnly = false
+                                            savedOnly = false
+                                            availableOnly = false
+                                            showQuickBudgetBar = false
+                                            viewModel.clearFilters()
+                                        },
+                                        shape = MaterialTheme.shapes.large
+                                    ) {
+                                        Text(
+                                            if (isSavedEmpty) {
+                                                stringResource(R.string.all_stays)
+                                            } else {
+                                                stringResource(R.string.reset_all_filters)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -856,6 +932,7 @@ fun HomeScreen(
                                 }
                             }
                         }
+                        }
                     }
 
                     ScrollToTopFab(
@@ -875,7 +952,21 @@ fun HomeScreen(
 
     if (showFilters) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val localities = listOf("All", "Matwari", "Korrah Chowk", "VBU Road", "Babu Gaon", "Boddom Bazar")
+        val localities = remember(allListingsRaw, filterState.district) {
+            val fromListings = allListingsRaw
+                .filter {
+                    JharkhandDistricts.resolveDistrict(it).equals(filterState.district, ignoreCase = true)
+                }
+                .map { it.locality.substringBefore(",").trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            val defaults = if (filterState.district.equals("Hazaribagh", ignoreCase = true)) {
+                listOf("Matwari", "Korrah Chowk", "VBU Road", "Babu Gaon", "Boddom Bazar")
+            } else {
+                emptyList()
+            }
+            (listOf("All") + (fromListings + defaults).distinct())
+        }
         val landmarks = listOf("None", "St. Columba's College", "VBU", "Annada College")
         val sortOptions = listOf("Default", "Price: Low to High", "Price: High to Low")
 
@@ -1256,6 +1347,177 @@ fun HomeScreen(
             }
         }
     }
+
+    if (showDistrictSheet) {
+        var districtQuery by remember { mutableStateOf("") }
+        val matchingDistricts = remember(districtQuery) {
+            val q = districtQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                JharkhandDistricts.all
+            } else {
+                JharkhandDistricts.all.filter { d ->
+                    d.name.lowercase().contains(q) || d.aliases.any { it.contains(q) }
+                }
+            }
+        }
+        val locationPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                viewModel.autoSelectDistrictFromLocation(force = true) { detected ->
+                    if (detected != null) {
+                        showDistrictSheet = false
+                    }
+                }
+            } else {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.location_permission_manual_note),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showDistrictSheet = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.select_jharkhand_district),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = districtQuery,
+                        onValueChange = { districtQuery = it },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.search_district_placeholder),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (districtQuery.isNotEmpty()) {
+                                IconButton(onClick = { districtQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("district_search_input")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                            .clickable {
+                                if (LocationUtils.hasLocationPermission(context)) {
+                                    viewModel.autoSelectDistrictFromLocation(force = true) { detected ->
+                                        if (detected != null) {
+                                            showDistrictSheet = false
+                                        }
+                                    }
+                                } else {
+                                    runCatching {
+                                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                            .testTag("district_use_location_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.use_current_location),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (matchingDistricts.isEmpty()) {
+                            item(key = "district_empty") {
+                                Text(
+                                    text = stringResource(R.string.no_district_match),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
+                                )
+                            }
+                        } else {
+                            items(matchingDistricts, key = { it.name }) { district ->
+                                val selected = filterState.district.equals(district.name, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.small)
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            viewModel.selectDistrict(district.name)
+                                            showDistrictSheet = false
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                                        .testTag("district_option_${district.name}"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = district.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDistrictSheet = false }) {
+                    Text(stringResource(R.string.action_dismiss))
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -1415,6 +1677,7 @@ fun PropertyCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
+                    val cardContext = LocalContext.current
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = property.title,
@@ -1426,13 +1689,28 @@ fun PropertyCard(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(
+                                onClick = {
+                                    LocationUtils.openInMaps(
+                                        context = cardContext,
+                                        title = property.title,
+                                        locality = property.locality,
+                                        lat = property.lat,
+                                        lng = property.lng
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag(if (property.id.isNotBlank()) "card_view_in_map_${property.id}" else "card_view_in_map")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Map,
+                                    contentDescription = stringResource(R.string.view_in_map),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(2.dp))
                             Text(
                                 text = property.locality,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1453,7 +1731,7 @@ fun PropertyCard(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "per month",
+                            text = stringResource(R.string.per_month),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

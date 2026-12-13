@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
@@ -36,11 +37,14 @@ interface UserPreferencesStore {
     val periodicUpdatesEnabled: StateFlow<Boolean>
     val readNotificationIds: StateFlow<Set<String>>
     val dismissedNotificationIds: StateFlow<Set<String>>
+    val shownNotificationIds: StateFlow<Set<String>>
     val lastDigestTimestamp: StateFlow<Long>
     val storedNotificationsJson: StateFlow<String>
     val fcmToken: StateFlow<String>
     val preferredLanguage: StateFlow<String>
+    val selectedDistrict: StateFlow<String>
 
+    suspend fun awaitLoaded() {}
     suspend fun toggleFavorite(propertyId: String)
     suspend fun setThemePreference(preference: ThemePreference)
     suspend fun setEmailNotificationsEnabled(enabled: Boolean)
@@ -50,11 +54,14 @@ interface UserPreferencesStore {
     suspend fun setPeriodicUpdatesEnabled(enabled: Boolean)
     suspend fun markNotificationRead(id: String)
     suspend fun markNotificationsRead(ids: Collection<String>)
+    suspend fun markNotificationsShown(ids: Collection<String>) {}
     suspend fun clearAllNotifications(ids: Collection<String>)
+    suspend fun restoreDismissedNotification(id: String) {}
     suspend fun setLastDigestTimestamp(timestamp: Long)
     suspend fun saveNotificationsJson(json: String)
     suspend fun setFcmToken(token: String)
     suspend fun setPreferredLanguage(language: String)
+    suspend fun setSelectedDistrict(district: String)
     suspend fun clearAccountSessionData() {}
 }
 
@@ -74,10 +81,12 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         val PERIODIC_UPDATES = booleanPreferencesKey("periodic_updates")
         val READ_NOTIF_IDS = stringSetPreferencesKey("read_notification_ids")
         val DISMISSED_NOTIF_IDS = stringSetPreferencesKey("dismissed_notification_ids")
+        val SHOWN_NOTIF_IDS = stringSetPreferencesKey("shown_notification_ids")
         val LAST_DIGEST_TS = longPreferencesKey("last_digest_timestamp")
         val STORED_NOTIFS_JSON = stringPreferencesKey("stored_notifications_json")
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val LANGUAGE = stringPreferencesKey("preferred_language")
+        val SELECTED_DISTRICT = stringPreferencesKey("selected_district")
     }
 
     private val safePrefs = dataStore.data.catch { exception ->
@@ -127,6 +136,10 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         .map { it[Keys.DISMISSED_NOTIF_IDS] ?: emptySet() }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
+    override val shownNotificationIds: StateFlow<Set<String>> = safePrefs
+        .map { it[Keys.SHOWN_NOTIF_IDS] ?: emptySet() }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
     override val lastDigestTimestamp: StateFlow<Long> = safePrefs
         .map { it[Keys.LAST_DIGEST_TS] ?: 0L }
         .stateIn(scope, SharingStarted.Eagerly, 0L)
@@ -142,6 +155,10 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
     override val preferredLanguage: StateFlow<String> = safePrefs
         .map { it[Keys.LANGUAGE] ?: "English" }
         .stateIn(scope, SharingStarted.Eagerly, "English")
+
+    override val selectedDistrict: StateFlow<String> = safePrefs
+        .map { it[Keys.SELECTED_DISTRICT] ?: "" }
+        .stateIn(scope, SharingStarted.Eagerly, "")
 
     override suspend fun toggleFavorite(propertyId: String) {
         val cleanId = propertyId.trim()
@@ -209,11 +226,38 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         }
     }
 
+    override suspend fun awaitLoaded() {
+        runCatching { safePrefs.first() }
+    }
+
+    override suspend fun markNotificationsShown(ids: Collection<String>) {
+        val clean = ids.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.SHOWN_NOTIF_IDS] ?: emptySet()
+            prefs[Keys.SHOWN_NOTIF_IDS] = (current + clean).toList().takeLast(300).toSet()
+        }
+    }
+
     override suspend fun clearAllNotifications(ids: Collection<String>) {
+        val clean = ids.filter { it.isNotBlank() }
         dataStore.edit { prefs ->
             val currentDismissed = prefs[Keys.DISMISSED_NOTIF_IDS] ?: emptySet()
-            prefs[Keys.DISMISSED_NOTIF_IDS] = (currentDismissed + ids.filter { it.isNotBlank() }).toList().takeLast(250).toSet()
+            prefs[Keys.DISMISSED_NOTIF_IDS] = (currentDismissed + clean).toList().takeLast(250).toSet()
+            val currentShown = prefs[Keys.SHOWN_NOTIF_IDS] ?: emptySet()
+            prefs[Keys.SHOWN_NOTIF_IDS] = (currentShown + clean).toList().takeLast(300).toSet()
             prefs[Keys.STORED_NOTIFS_JSON] = ""
+        }
+    }
+
+    override suspend fun restoreDismissedNotification(id: String) {
+        val clean = id.trim()
+        if (clean.isBlank()) return
+        dataStore.edit { prefs ->
+            val currentDismissed = prefs[Keys.DISMISSED_NOTIF_IDS] ?: emptySet()
+            if (clean in currentDismissed) {
+                prefs[Keys.DISMISSED_NOTIF_IDS] = currentDismissed - clean
+            }
         }
     }
 
@@ -238,6 +282,12 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
     override suspend fun setPreferredLanguage(language: String) {
         dataStore.edit { prefs ->
             prefs[Keys.LANGUAGE] = language
+        }
+    }
+
+    override suspend fun setSelectedDistrict(district: String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.SELECTED_DISTRICT] = district.trim()
         }
     }
 

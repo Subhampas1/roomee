@@ -56,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -77,6 +78,9 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PropertyDetailsScreen
 import com.example.ui.screens.RoomeeSplashScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.example.utils.AppLanguages
+import com.example.utils.LocationUtils
+import com.example.utils.ProvideAppLocale
 import com.example.utils.ThemePreference
 import com.example.viewmodel.RoomeeViewModel
 
@@ -94,8 +98,26 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val themePref by viewModel.themePreference.collectAsStateWithLifecycle()
             var showSplash by rememberSaveable { mutableStateOf(true) }
+            var viewModelReady by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.yield()
+                // Instantiate RoomeeViewModel after the splash screen renders its first frame
+                viewModel
+                viewModelReady = true
+            }
+
+            val themePref by if (viewModelReady) {
+                viewModel.themePreference.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf(ThemePreference.SYSTEM) }
+            }
+            val preferredLanguage by if (viewModelReady) {
+                viewModel.preferredLanguage.collectAsStateWithLifecycle()
+            } else {
+                remember { mutableStateOf(AppLanguages.ENGLISH) }
+            }
             val isDark = when (themePref) {
                 ThemePreference.SYSTEM -> isSystemInDarkTheme()
                 ThemePreference.LIGHT -> false
@@ -113,12 +135,18 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             MyApplicationTheme(darkTheme = isDark) {
-                if (showSplash) {
-                    RoomeeSplashScreen(
-                        onSplashFinished = { showSplash = false }
-                    )
-                } else {
-                    RoomeeApp(viewModel = viewModel, launchIntent = latestLaunchIntent)
+                ProvideAppLocale(preferredLanguage = preferredLanguage) {
+                    if (showSplash) {
+                        RoomeeSplashScreen(
+                            onSplashFinished = {
+                                viewModel
+                                viewModelReady = true
+                                showSplash = false
+                            }
+                        )
+                    } else {
+                        RoomeeApp(viewModel = viewModel, launchIntent = latestLaunchIntent)
+                    }
                 }
             }
         }
@@ -148,15 +176,19 @@ fun RoomeeApp(
         userRole.equals("Admin", ignoreCase = true) &&
         currentUserProfile?.role.equals("Admin", ignoreCase = true)
     val context = LocalContext.current
+    val savedDistrict by viewModel.selectedDistrict.collectAsStateWithLifecycle()
     var offlineDialogDismissed by remember { mutableStateOf(false) }
-    var askedPushPermission by remember { mutableStateOf(false) }
+    var askedStartupPermissions by remember { mutableStateOf(false) }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.POST_NOTIFICATIONS] == true) {
             RoomeeNotificationHelper.createNotificationChannels(context)
             viewModel.syncPushRegistrations()
+        }
+        if (results[Manifest.permission.ACCESS_COARSE_LOCATION] == true && savedDistrict.isBlank()) {
+            viewModel.autoSelectDistrictFromLocation(force = false)
         }
     }
 
@@ -164,10 +196,28 @@ fun RoomeeApp(
         if (RoomeeNotificationHelper.hasNotificationPermission(context)) {
             RoomeeNotificationHelper.createNotificationChannels(context)
             viewModel.syncPushRegistrations()
-        } else if (!askedPushPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            askedPushPermission = true
-            runCatching {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        kotlinx.coroutines.delay(50)
+        val hasSavedCity = savedDistrict.isNotBlank()
+        if (LocationUtils.hasLocationPermission(context) && !hasSavedCity) {
+            viewModel.autoSelectDistrictFromLocation(force = false)
+        }
+        if (!askedStartupPermissions) {
+            askedStartupPermissions = true
+            val missingPermissions = buildList {
+                if (!RoomeeNotificationHelper.hasNotificationPermission(context) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (!LocationUtils.hasLocationPermission(context) && !hasSavedCity) {
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+            }
+            if (missingPermissions.isNotEmpty()) {
+                runCatching {
+                    startupPermissionsLauncher.launch(missingPermissions.toTypedArray())
+                }
             }
         }
     }
@@ -270,10 +320,10 @@ fun RoomeeApp(
                     icon = {
                         Icon(
                             imageVector = if (currentRoute == "home") Icons.Filled.Home else Icons.Outlined.Home,
-                            contentDescription = "Home"
+                            contentDescription = stringResource(R.string.nav_explore)
                         )
                     },
-                    label = { Text("Explore") }
+                    label = { Text(stringResource(R.string.nav_explore)) }
                 )
                 NavigationBarItem(
                     selected = currentRoute == "bookings",
@@ -288,10 +338,10 @@ fun RoomeeApp(
                                 }
                             }
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Bookings")
+                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.nav_bookings))
                         }
                     },
-                    label = { Text("Bookings") }
+                    label = { Text(stringResource(R.string.nav_bookings)) }
                 )
                 if (isVerifiedAdmin) {
                     NavigationBarItem(
@@ -300,10 +350,10 @@ fun RoomeeApp(
                         icon = {
                             Icon(
                                 imageVector = if (currentRoute == "admin") Icons.Filled.Security else Icons.Outlined.Security,
-                                contentDescription = "Admin"
+                                contentDescription = stringResource(R.string.nav_admin)
                             )
                         },
-                        label = { Text("Admin") }
+                        label = { Text(stringResource(R.string.nav_admin)) }
                     )
                 }
                 if (userRole == "Room Lister" || isVerifiedAdmin) {
@@ -313,10 +363,10 @@ fun RoomeeApp(
                         icon = {
                             Icon(
                                 imageVector = if (currentRoute == "add") Icons.Filled.AddCircle else Icons.Outlined.AddCircleOutline,
-                                contentDescription = "List"
+                                contentDescription = stringResource(R.string.nav_list)
                             )
                         },
-                        label = { Text("List") }
+                        label = { Text(stringResource(R.string.nav_list)) }
                     )
                 }
                 NavigationBarItem(
@@ -325,10 +375,10 @@ fun RoomeeApp(
                     icon = {
                         Icon(
                             imageVector = if (currentRoute == "profile") Icons.Filled.Person else Icons.Outlined.Person,
-                            contentDescription = "Profile"
+                            contentDescription = stringResource(R.string.nav_profile)
                         )
                     },
-                    label = { Text("Profile") }
+                    label = { Text(stringResource(R.string.nav_profile)) }
                 )
             }
             }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -85,6 +86,7 @@ fun NotificationsScreen(
     val context = LocalContext.current
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
+    val isRefreshingNotifications by viewModel.isRefreshingNotifications.collectAsStateWithLifecycle()
     var selectedCategory by remember { mutableStateOf<NotificationCategory?>(null) }
     var hasPushPermission by remember {
         mutableStateOf(RoomeeNotificationHelper.hasNotificationPermission(context))
@@ -135,12 +137,20 @@ fun NotificationsScreen(
                 actions = {
                     IconButton(
                         onClick = { viewModel.refreshUpdatesDigest(force = true) },
+                        enabled = !isRefreshingNotifications,
                         modifier = Modifier.testTag("notifications_refresh_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.notifications_check_updates)
-                        )
+                        if (isRefreshingNotifications) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.notifications_check_updates)
+                            )
+                        }
                     }
                     if (unreadCount > 0) {
                         TextButton(

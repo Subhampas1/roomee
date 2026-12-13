@@ -178,4 +178,13 @@ class RoomeeConnectivityTest {
             composeTestRule.onAllNodesWithTag("offline_banner").fetchSemanticsNodes().isEmpty()
         }
     }
+
+    @Test
+    fun offlineSettings_prioritizesMobileDataIntents() {
+        val actions = com.example.ui.components.buildMobileDataSettingsIntents().map { it.action }
+        assertEquals(android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS, actions.first())
+        assertTrue(actions.contains(android.provider.Settings.ACTION_NETWORK_OPERATOR_SETTINGS))
+        assertTrue(actions.contains(android.provider.Settings.ACTION_SETTINGS))
+        assertTrue(actions.indexOf(android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS) < actions.indexOf(android.provider.Settings.ACTION_WIRELESS_SETTINGS))
+    }
 }

@@ -36,17 +36,17 @@ class SplashScreenTest {
             }
         }
 
-        // Advance past initial frame & entrance fade-in while still within splash duration
-        composeTestRule.mainClock.advanceTimeBy(450L)
+        // Visible immediately on the first frame without waiting for a fade-in delay
+        composeTestRule.mainClock.advanceTimeByFrame()
         composeTestRule.onNodeWithTag("roomee_splash_screen").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Roomee app logo").assertIsDisplayed()
         composeTestRule.onNodeWithText("Roomee").assertIsDisplayed()
         composeTestRule.onNodeWithText("Curated student stays & rooms").assertIsDisplayed()
         assertFalse(finished)
 
-        // Advance past displayDurationMs (1100ms) + fade-out (220ms)
+        // Advance past displayDurationMs (1100ms) + fade-out (180ms)
         composeTestRule.mainClock.autoAdvance = true
-        composeTestRule.mainClock.advanceTimeBy(1200L)
+        composeTestRule.mainClock.advanceTimeBy(1400L)
         composeTestRule.waitForIdle()
         assertTrue(finished)
     }

@@ -54,6 +54,7 @@ fun AuthBottomSheet(
     val email by viewModel.currentUserEmail.collectAsStateWithLifecycle()
     val profile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
     val suggestedDisplayName by viewModel.currentUserDisplayName.collectAsStateWithLifecycle()
+    val unverifiedEmail by viewModel.unverifiedLoginEmail.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isLoading by remember { mutableStateOf(false) }
@@ -62,12 +63,16 @@ fun AuthBottomSheet(
     // If both email and profile exist, trigger completion
     LaunchedEffect(email, profile) {
         if (email != null && profile != null) {
+            viewModel.clearUnverifiedLoginNotice()
             onAuthComplete()
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = {
+            viewModel.clearUnverifiedLoginNotice()
+            onDismissRequest()
+        },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
@@ -261,7 +266,10 @@ fun AuthBottomSheet(
 
                     OutlinedTextField(
                         value = emailInput.value,
-                        onValueChange = { emailInput.value = it },
+                        onValueChange = {
+                            emailInput.value = it
+                            if (unverifiedEmail != null) viewModel.clearUnverifiedLoginNotice()
+                        },
                         label = { Text("Email Address") },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -286,6 +294,51 @@ fun AuthBottomSheet(
                             }
                         }
                     )
+                    if (!unverifiedEmail.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("unverified_email_notice"),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                            ),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Email verification required",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "Verify $unverifiedEmail via your inbox link before signing in. Accounts on non-deliverable domains (such as @roomee.com) must be marked verified in Firebase Console, or sign in with a verified Google account.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val trimmedEmail = emailInput.value.trim()
+                                        val pass = passwordInput.value
+                                        if (trimmedEmail.isNotEmpty() && pass.length >= 6) {
+                                            isLoading = true
+                                            viewModel.resendVerificationEmail(trimmedEmail, pass) {
+                                                isLoading = false
+                                            }
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("resend_verification_button")
+                                ) {
+                                    Text("Resend Verification Email", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Row(

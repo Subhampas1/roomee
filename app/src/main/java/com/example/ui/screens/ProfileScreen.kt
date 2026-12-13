@@ -75,6 +75,7 @@ import com.example.ui.theme.DarkVerifiedEmerald
 import com.example.ui.theme.LocalRoomeeDarkTheme
 import com.example.ui.theme.Primary
 import com.example.ui.theme.VerifiedEmerald
+import com.example.utils.AppLanguages
 import com.example.utils.ThemePreference
 import com.example.viewmodel.RoomeeViewModel
 import com.google.firebase.auth.FirebaseAuth
@@ -115,6 +116,7 @@ fun ProfileScreen(
     var showSupportDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
     if (showAuthSheet) {
         AuthBottomSheet(
@@ -131,7 +133,7 @@ fun ProfileScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Profile", fontWeight = FontWeight.ExtraBold) },
+                    title = { Text(stringResource(R.string.profile_title), fontWeight = FontWeight.ExtraBold) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
                 )
             }
@@ -172,7 +174,7 @@ fun ProfileScreen(
                             }
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Welcome to Roomee",
+                                text = stringResource(R.string.welcome_to_roomee),
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = heroContent
@@ -196,7 +198,7 @@ fun ProfileScreen(
                             ) {
                                 Icon(Icons.Default.AccountCircle, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sign In or Register", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.sign_in_or_register), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -212,8 +214,15 @@ fun ProfileScreen(
                         Column {
                             ProfileActionRow(
                                 icon = Icons.Default.Notifications,
-                                title = if (unreadNotificationsCount > 0) "Updates & Alerts ($unreadNotificationsCount new)" else "Updates & Alerts",
+                                title = if (unreadNotificationsCount > 0) "${stringResource(R.string.notifications_title)} ($unreadNotificationsCount)" else stringResource(R.string.notifications_title),
                                 onClick = onNavigateToNotifications
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            ProfileActionRow(
+                                icon = Icons.Default.Language,
+                                title = "${stringResource(R.string.language_label)} (${AppLanguages.displayLabel(preferredLanguage)})",
+                                modifier = Modifier.testTag("profile_language_row"),
+                                onClick = { showLanguageDialog = true }
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(
@@ -224,13 +233,13 @@ fun ProfileScreen(
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(
                                 icon = Icons.AutoMirrored.Filled.HelpOutline,
-                                title = "Help & Support",
+                                title = stringResource(R.string.help_and_support),
                                 onClick = { showSupportDialog = true }
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(
                                 icon = Icons.Default.PrivacyTip,
-                                title = "Terms & Privacy Policy",
+                                title = stringResource(R.string.terms_and_privacy),
                                 onClick = { showTermsDialog = true }
                             )
                         }
@@ -254,12 +263,11 @@ fun ProfileScreen(
         var showAccountDialog by remember { mutableStateOf(false) }
         var showNotificationsDialog by remember { mutableStateOf(false) }
         var showPrivacyDialog by remember { mutableStateOf(false) }
-        var showLanguageDialog by remember { mutableStateOf(false) }
 
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("My Profile", fontWeight = FontWeight.ExtraBold) },
+                    title = { Text(stringResource(R.string.my_profile_title), fontWeight = FontWeight.ExtraBold) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
                 )
             }
@@ -479,7 +487,12 @@ fun ProfileScreen(
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             ProfileActionRow(icon = Icons.Default.Security, title = "Privacy & Security", onClick = { showPrivacyDialog = true })
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            ProfileActionRow(icon = Icons.Default.Language, title = "Language ($preferredLanguage)", onClick = { showLanguageDialog = true })
+                            ProfileActionRow(
+                                icon = Icons.Default.Language,
+                                title = "${stringResource(R.string.language_label)} (${AppLanguages.displayLabel(preferredLanguage)})",
+                                modifier = Modifier.testTag("profile_language_row"),
+                                onClick = { showLanguageDialog = true }
+                            )
                         }
                     }
                 }
@@ -493,9 +506,9 @@ fun ProfileScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column {
-                            ProfileActionRow(icon = Icons.AutoMirrored.Filled.HelpOutline, title = "Help & Support", onClick = { showSupportDialog = true })
+                            ProfileActionRow(icon = Icons.AutoMirrored.Filled.HelpOutline, title = stringResource(R.string.help_and_support), onClick = { showSupportDialog = true })
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            ProfileActionRow(icon = Icons.Default.PrivacyTip, title = "Terms & Policies", onClick = { showTermsDialog = true })
+                            ProfileActionRow(icon = Icons.Default.PrivacyTip, title = stringResource(R.string.terms_and_privacy), onClick = { showTermsDialog = true })
                         }
                     }
                 }
@@ -514,7 +527,7 @@ fun ProfileScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.sign_out), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -680,37 +693,44 @@ fun ProfileScreen(
                 )
             }
 
-            if (showLanguageDialog) {
-                val languages = listOf("English", "Hindi")
-                AlertDialog(
-                    onDismissRequest = { showLanguageDialog = false },
-                    title = { Text("Language & Region", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column {
-                            languages.forEach { lang ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.setPreferredLanguage(lang) }
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = (preferredLanguage == lang),
-                                        onClick = { viewModel.setPreferredLanguage(lang) }
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(lang)
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showLanguageDialog = false }) { Text("Apply") }
-                    }
-                )
-            }
         }
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(stringResource(R.string.language_and_region), fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    AppLanguages.supported.forEach { (langKey, langLabel) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setPreferredLanguage(langKey)
+                                    showLanguageDialog = false
+                                }
+                                .padding(vertical = 8.dp)
+                                .testTag("language_option_$langKey"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = preferredLanguage.equals(langKey, ignoreCase = true),
+                                onClick = {
+                                    viewModel.setPreferredLanguage(langKey)
+                                    showLanguageDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(langLabel)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) { Text(stringResource(R.string.apply_cta)) }
+            }
+        )
     }
 
     if (showThemeDialog) {
@@ -823,9 +843,14 @@ fun ProfileInfoRow(icon: ImageVector, label: String, value: String) {
 }
 
 @Composable
-fun ProfileActionRow(icon: ImageVector, title: String, onClick: () -> Unit = {}) {
+fun ProfileActionRow(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
             .padding(16.dp),

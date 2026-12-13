@@ -3,6 +3,7 @@
     <color name="roomee_navy">#FF0D2B43</color>
     <color name="roomee_terracotta">#FFC44D27</color>
     <color name="roomee_ivory">#FFF7F6F2</color>
+    <color name="roomee_notif_accent">#FF4F46E5</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

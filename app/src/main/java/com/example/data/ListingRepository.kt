@@ -11,15 +11,21 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 class ListingRepository : RoomeeDataSource {
     private val db: FirebaseFirestore by lazy {
         FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
     }
+
+    private val listingRefreshEvents = MutableSharedFlow<List<PropertyListing>>(extraBufferCapacity = 1)
+    private val announcementRefreshEvents = MutableSharedFlow<List<PlatformAnnouncement>>(extraBufferCapacity = 1)
 
     private fun isValidDocId(id: String): Boolean = id.isNotBlank() && !id.contains("/")
 
@@ -202,7 +208,15 @@ class ListingRepository : RoomeeDataSource {
                     trySend(listings)
                 }
             }
-        awaitClose { subscription.remove() }
+        val refreshCollector = launch {
+            listingRefreshEvents.collect { refreshed ->
+                trySend(refreshed)
+            }
+        }
+        awaitClose {
+            refreshCollector.cancel()
+            subscription.remove()
+        }
     }
 
     override val allVisitRequests: Flow<List<VisitRequest>> = callbackFlow {
@@ -522,7 +536,15 @@ class ListingRepository : RoomeeDataSource {
                     trySend(items)
                 }
             }
-        awaitClose { subscription.remove() }
+        val refreshCollector = launch {
+            announcementRefreshEvents.collect { refreshed ->
+                trySend(refreshed)
+            }
+        }
+        awaitClose {
+            refreshCollector.cancel()
+            subscription.remove()
+        }
     }
 
     override suspend fun insertAnnouncement(announcement: PlatformAnnouncement) {
@@ -540,10 +562,18 @@ class ListingRepository : RoomeeDataSource {
     }
 
     override suspend fun refreshListings() {
-        try {
-            db.collection("listings").get(Source.SERVER).await()
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, "listings")
+        withTimeout(10_000L) {
+            val snapshot = db.collection("listings").get(Source.SERVER).await()
+            val listings = snapshot.documents.mapNotNull { it.toSafePropertyListing() }
+            listingRefreshEvents.tryEmit(listings)
+
+            runCatching {
+                val annSnapshot = db.collection("announcements").get(Source.SERVER).await()
+                val announcements = annSnapshot.documents
+                    .mapNotNull { it.toSafeAnnouncement() }
+                    .sortedByDescending { it.createdAt }
+                announcementRefreshEvents.tryEmit(announcements)
+            }
         }
     }
 }

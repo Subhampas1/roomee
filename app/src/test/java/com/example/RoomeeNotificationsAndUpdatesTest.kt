@@ -19,6 +19,7 @@ import com.example.data.AuthUserSession
 import com.example.data.ChatMessage
 import com.example.data.NotificationCategory
 import com.example.data.NotificationTargetType
+import com.example.data.PlatformAnnouncement
 import com.example.data.PropertyListing
 import com.example.data.UserProfile
 import com.example.data.VisitRequest
@@ -299,8 +300,40 @@ class RoomeeNotificationsAndUpdatesTest {
         // Manual periodic digest refresh creates a digest update
         vm.refreshUpdatesDigest(force = true)
         advanceUntilIdle()
-        assertTrue(
-            vm.notifications.value.any {
+        assertEquals(
+            1,
+            vm.notifications.value.count {
+                it.category == NotificationCategory.REGULAR_UPDATE &&
+                    it.title.contains("Digest")
+            }
+        )
+
+        // Repeated refreshes when data has not changed must NOT repeat/duplicate the notification
+        val notifierCountBeforeRepeat = notifier.postedNotifications.size
+        vm.refreshUpdatesDigest(force = true)
+        advanceUntilIdle()
+        vm.refreshUpdatesDigest(force = true)
+        advanceUntilIdle()
+        assertEquals(
+            1,
+            vm.notifications.value.count {
+                it.category == NotificationCategory.REGULAR_UPDATE &&
+                    it.title.contains("Digest")
+            }
+        )
+        assertEquals(notifierCountBeforeRepeat, notifier.postedNotifications.size)
+
+        // Clearing notifications and explicitly tapping refresh restores 1 digest without duplicating on next tap
+        vm.clearNotifications()
+        advanceUntilIdle()
+        assertEquals(0, vm.notifications.value.size)
+        vm.refreshUpdatesDigest(force = true)
+        advanceUntilIdle()
+        vm.refreshUpdatesDigest(force = true)
+        advanceUntilIdle()
+        assertEquals(
+            1,
+            vm.notifications.value.count {
                 it.category == NotificationCategory.REGULAR_UPDATE &&
                     it.title.contains("Digest")
             }
@@ -342,7 +375,7 @@ class RoomeeNotificationsAndUpdatesTest {
 
     @Test
     fun digestEngine_buildsMeaningfulSummaryWhenDataExists() {
-        val digest = RoomeeUpdatesDigestEngine.buildDigestNotification(
+        val digestWithPending = RoomeeUpdatesDigestEngine.buildDigestNotification(
             listings = listOf(
                 PropertyListing(
                     id = "p1",
@@ -361,11 +394,37 @@ class RoomeeNotificationsAndUpdatesTest {
             userEmail = "student@roomee.com",
             nowMs = 900_000L
         )
-        assertNotNull(digest)
-        assertEquals(NotificationCategory.REGULAR_UPDATE, digest!!.category)
-        assertTrue(digest.message.contains("1 pending request(s)"))
-        assertTrue(digest.message.contains("Single Bed"))
-        assertEquals(NotificationTargetType.BOOKINGS, digest.targetType)
+        assertNotNull(digestWithPending)
+        assertEquals("Roomee Digest", digestWithPending!!.title)
+        assertEquals(NotificationCategory.REGULAR_UPDATE, digestWithPending.category)
+        assertTrue(digestWithPending.message.contains("1 pending request"))
+        assertTrue(digestWithPending.message.contains("1 room open"))
+        assertFalse(digestWithPending.message.contains("(s)"))
+        assertFalse(digestWithPending.message.contains("awaiting review"))
+        assertFalse(digestWithPending.message.contains("across "))
+        assertEquals(NotificationTargetType.BOOKINGS, digestWithPending.targetType)
+
+        val spotlightDigest = RoomeeUpdatesDigestEngine.buildDigestNotification(
+            listings = listOf(
+                PropertyListing(
+                    id = "p1",
+                    title = "Royal PG",
+                    locality = "Matwari",
+                    rentPerMonth = 4800,
+                    roomType = "Single Room",
+                    roomsAvailable = 3,
+                    isVerified = true
+                )
+            ),
+            visitRequests = emptyList(),
+            announcements = emptyList(),
+            userEmail = "student@roomee.com",
+            nowMs = 900_000L
+        )
+        assertNotNull(spotlightDigest)
+        assertTrue(spotlightDigest!!.message.contains("Royal PG"))
+        assertTrue(spotlightDigest.message.contains("Single Bed"))
+        assertEquals(NotificationTargetType.PROPERTY, spotlightDigest.targetType)
     }
 
     @Test
@@ -455,6 +514,54 @@ class RoomeeNotificationsAndUpdatesTest {
     }
 
     @Test
+    fun notificationsScreen_repeatedRefreshClicks_doNotDuplicateNotifications() = runTest(testDispatcher) {
+        val repo = FakeRoomeeDataSource(
+            initialListings = listOf(
+                PropertyListing(
+                    id = "prop_1",
+                    title = "Campus Villa",
+                    locality = "Matwari",
+                    rentPerMonth = 4500,
+                    roomType = "Single Bed",
+                    roomsAvailable = 2,
+                    isVerified = true
+                )
+            )
+        )
+        val prefs = FakeUserPreferencesStore()
+        prefs.setLastDigestTimestamp(System.currentTimeMillis())
+
+        val vm = createViewModel(repo, FakeAuthSessionProvider(), prefs)
+        val collectJob = backgroundScope.launch { vm.notifications.collect {} }
+        advanceUntilIdle()
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotificationsScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenProperty = { _, _, _ -> },
+                    onOpenBookings = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Tap refresh icon 3 times consecutively
+        repeat(3) {
+            composeTestRule.onNodeWithTag("notifications_refresh_button").performClick()
+            advanceUntilIdle()
+            composeTestRule.waitForIdle()
+        }
+
+        // Only 1 digest notification should exist
+        composeTestRule.onAllNodesWithText("Roomee Digest").assertCountEquals(1)
+        assertEquals(1, vm.notifications.value.count { it.title == "Roomee Digest" })
+
+        collectJob.cancel()
+    }
+
+    @Test
     fun fcmPushManager_parseRemoteMessage_mapsBookingsListingsChatAndUpdates() {
         val bookingPush = FcmPushManager.parseRemoteMessage(
             notificationTitle = "Visit Confirmed!",
@@ -537,6 +644,11 @@ class RoomeeNotificationsAndUpdatesTest {
         assertEquals(RoomeeNotificationHelper.CHANNEL_BOOKINGS, androidNotif.channelId)
         assertEquals("Booking Confirmed!", androidNotif.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Sunrise Residence confirmed for Dec 22.", androidNotif.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Booking", androidNotif.extras.getString(Notification.EXTRA_SUB_TEXT))
+        assertNull(androidNotif.extras.getString(Notification.EXTRA_SUMMARY_TEXT))
+        assertTrue((androidNotif.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+        assertEquals(0xFF059669.toInt(), androidNotif.color)
+        assertTrue((androidNotif.actions?.size ?: 0) >= 1)
         assertNotNull(androidNotif.contentIntent)
     }
 
@@ -586,5 +698,104 @@ class RoomeeNotificationsAndUpdatesTest {
 
         notifJob.cancel()
         profileJob.cancel()
+    }
+
+    @Test
+    fun notifications_doNotRepeatAcrossAppRestartsAndBaselineEmissions() = runTest(testDispatcher) {
+        val repo = FakeRoomeeDataSource(
+            initialListings = listOf(
+                PropertyListing(
+                    id = "prop_1",
+                    title = "Campus Nest",
+                    locality = "Matwari",
+                    rentPerMonth = 4500,
+                    roomType = "Single Bed",
+                    roomsAvailable = 2,
+                    isVerified = true
+                )
+            )
+        )
+        repo.announcementsState.value = listOf(
+            PlatformAnnouncement(
+                id = "ann_existing",
+                title = "Welcome to Roomee",
+                message = "Explore verified stays across Hazaribagh.",
+                createdAt = 10_000L
+            )
+        )
+        val prefs = FakeUserPreferencesStore()
+        val notifier1 = FakeSystemNotifier()
+
+        // First app session: initial startup shows digest once, does NOT spam existing baseline announcement
+        val vm1 = createViewModel(repo, FakeAuthSessionProvider(), prefs, notifier1)
+        val job1 = backgroundScope.launch { vm1.notifications.collect {} }
+        advanceUntilIdle()
+        assertEquals(1, notifier1.postedNotifications.size)
+        assertEquals("Roomee Digest", notifier1.postedNotifications.first().title)
+
+        // New announcement arrives live -> fires once
+        repo.insertAnnouncement(
+            PlatformAnnouncement(
+                id = "ann_live_2",
+                title = "Weekend Offer",
+                message = "Zero brokerage on Matwari rooms.",
+                createdAt = 20_000L
+            )
+        )
+        advanceUntilIdle()
+        assertEquals(2, notifier1.postedNotifications.size)
+        job1.cancel()
+
+        // Simulate restart: reset digest timestamp as if interval elapsed & launch fresh ViewModel with same prefs
+        prefs.setLastDigestTimestamp(0L)
+        val notifier2 = FakeSystemNotifier()
+        val vm2 = createViewModel(repo, FakeAuthSessionProvider(), prefs, notifier2)
+        val job2 = backgroundScope.launch { vm2.notifications.collect {} }
+        advanceUntilIdle()
+        vm2.refreshUpdatesDigest(force = false)
+        advanceUntilIdle()
+
+        // Neither the previously shown digest nor existing announcements may be re-posted
+        assertTrue(notifier2.postedNotifications.isEmpty())
+        job2.cancel()
+    }
+
+    @Test
+    fun notificationDedupeKeyAndSystemNotifier_behaveConsistently() {
+        val digestA = AppNotification(
+            id = "digest_1",
+            title = "Roomee Digest",
+            message = "1 room open",
+            category = NotificationCategory.REGULAR_UPDATE,
+            timestamp = 100L
+        )
+        val digestB = AppNotification(
+            id = "digest_2",
+            title = "Roomee Digest",
+            message = "1 room open",
+            category = NotificationCategory.REGULAR_UPDATE,
+            timestamp = 999L
+        )
+        assertEquals(
+            RoomeeNotificationHelper.dedupeKey(digestA),
+            RoomeeNotificationHelper.dedupeKey(digestB)
+        )
+
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNm = Shadows.shadowOf(nm)
+        AndroidSystemNotifier(app).notify(
+            AppNotification(
+                id = "ann_none_1",
+                title = "Platform Maintenance",
+                message = "Brief window tonight at 11 PM.",
+                category = NotificationCategory.REGULAR_UPDATE,
+                targetType = NotificationTargetType.NONE,
+                timestamp = 50_000L
+            )
+        )
+        val posted = shadowNm.allNotifications.last()
+        assertEquals("Update", posted.extras.getString(Notification.EXTRA_SUB_TEXT))
+        assertTrue(posted.actions.isNullOrEmpty())
     }
 }

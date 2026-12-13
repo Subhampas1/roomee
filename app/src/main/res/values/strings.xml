@@ -1,11 +1,12 @@
 <resources>
-    <string name="app_name">Roomee</string>
+    <string name="app_name" translatable="false">Roomee</string>
     <string name="internet_required_title">Internet Connection Required</string>
-    <string name="internet_required_message">Roomee requires an active internet connection to load live stays, sign in, message hosts, and submit room bookings effectively.</string>
-    <string name="offline_banner_title">No Internet Connection</string>
-    <string name="offline_banner_subtitle">Connect to Wi-Fi or mobile data so Roomee works effectively.</string>
+    <string name="internet_required_message">Turn on mobile data or Wi-Fi to load live stays, chats, and bookings.</string>
+    <string name="offline_banner_title">No internet connection</string>
+    <string name="offline_banner_subtitle">Turn on mobile data or Wi-Fi</string>
     <string name="action_retry">Retry</string>
     <string name="action_network_settings">Settings</string>
+    <string name="action_mobile_data">Mobile Data</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_scroll_to_top">Back to top</string>
     <string name="loading_more_stays">Loading more stays…</string>
@@ -16,8 +17,8 @@
     <string name="favorite_remove">Remove from shortlist</string>
     <string name="theme_mode_label">Appearance</string>
     <string name="booking_code_copied">Booking code %1$s copied</string>
-    <string name="request_call_cta">Request Call</string>
-    <string name="call_applicant_cta">Call Applicant</string>
+    <string name="request_call_cta">Request</string>
+    <string name="call_applicant_cta">Applicant</string>
     <string name="host_privacy_note">Owner mobile numbers stay private. Send a message or request a callback and the host will reach out directly.</string>
     <string name="callback_request_title">Request a Callback</string>
     <string name="callback_request_sent">Callback request sent! Host can now call you directly.</string>
@@ -46,9 +47,105 @@
     <string name="admin_broadcast_subtitle">Send an update or new-listing highlight to all users</string>
     <string name="notif_test_push_cta">Send Test Mobile Push</string>
     <string name="notif_test_push_sent">Mobile push notification sent! Check your status bar.</string>
+    <string name="notif_badge_booking">Booking</string>
+    <string name="notif_badge_message">Message</string>
+    <string name="notif_badge_new_stay">New Stay</string>
+    <string name="notif_badge_update">Update</string>
+    <string name="notif_action_open_chat">Reply</string>
+    <string name="notif_action_view_stay">View Stay</string>
     <string name="splash_tagline">Curated student stays &amp; rooms</string>
     <string name="splash_logo_cd">Roomee app logo</string>
     <string name="continue_with_google">Continue with Google</string>
     <string name="google_logo_cd">Google logo</string>
     <string name="or_continue_with_email">or continue with email</string>
+
+    <!-- Navigation -->
+    <string name="nav_explore">Explore</string>
+    <string name="nav_bookings">Bookings</string>
+    <string name="nav_admin">Admin</string>
+    <string name="nav_list">List</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Jharkhand District & Home -->
+    <string name="all_jharkhand">All Jharkhand</string>
+    <string name="select_jharkhand_district">Select Jharkhand District</string>
+    <string name="search_district_placeholder">Search district in Jharkhand...</string>
+    <string name="no_district_match">No matching district in Jharkhand</string>
+    <string name="use_current_location">Use Current Location</string>
+    <string name="location_detected_city">City set to %1$s</string>
+    <string name="location_outside_jharkhand">Could not match a Jharkhand district. Please choose manually.</string>
+    <string name="location_permission_manual_note">Location denied. You can choose your city manually.</string>
+    <string name="change_language">Change Language</string>
+    <string name="language_and_region">Language &amp; Region</string>
+    <string name="language_label">Language</string>
+    <string name="search_stays_placeholder">Search district, locality, Single Bed, 1BHK...</string>
+    <string name="all_stays">All Stays</string>
+    <string name="boys">Boys</string>
+    <string name="girls">Girls</string>
+    <string name="budget_label">Budget</string>
+    <string name="verified_label">Verified</string>
+    <string name="saved_label">Saved</string>
+    <string name="available_label">Available</string>
+    <string name="clear_all">Clear All</string>
+    <string name="reset_all_filters">Reset All Filters</string>
+    <string name="no_matching_stays">No matching stays found</string>
+    <string name="try_clearing_filters">Try clearing your filters or choosing another Jharkhand district.</string>
+    <string name="filter_stays">Filter Stays</string>
+    <string name="per_month">per month</string>
+
+    <!-- Map & Property Details -->
+    <string name="view_in_map">View in Map</string>
+    <string name="book_room">Book Room</string>
+    <string name="schedule_visit">Schedule Visit</string>
+    <string name="monthly_rent">Monthly Rent</string>
+    <string name="security_deposit">Security Deposit</string>
+    <string name="about_this_stay">About this stay</string>
+    <string name="amenities_title">Amenities</string>
+    <string name="hosted_by">Hosted by</string>
+    <string name="verified_host">Verified Host</string>
+    <string name="message_cta">Message</string>
+    <string name="type_label">Type</string>
+    <string name="preference_label">Preference</string>
+    <string name="deposit_short">Deposit</string>
+
+    <!-- Booking Sheet -->
+    <string name="reserve_your_stay">Reserve Your Stay</string>
+    <string name="review_and_confirm">Review &amp; Confirm</string>
+    <string name="reservation_sent_title">Reservation Request Sent!</string>
+    <string name="visit_sent_title">Visit Request Sent!</string>
+    <string name="contact_number_required">Your Contact Number *</string>
+    <string name="review_booking">Review Booking</string>
+    <string name="send_room_reservation">Send Room Reservation</string>
+    <string name="confirm_visit_request">Confirm Visit Request</string>
+    <string name="done_cta">Done</string>
+    <string name="view_bookings">View Bookings</string>
+
+    <!-- Bookings Screen -->
+    <string name="my_bookings">My Bookings</string>
+    <string name="booking_desk">Booking Desk</string>
+    <string name="your_booking_passes">Your Booking Passes</string>
+    <string name="sign_in_to_continue">Sign In to Continue</string>
+    <string name="cancel_cta">Cancel</string>
+    <string name="confirm_cta">Confirm</string>
+    <string name="decline_cta">Decline</string>
+    <string name="applicant_mobile_label">Applicant Mobile:</string>
+
+    <!-- Add Property -->
+    <string name="list_your_stay">List Your Stay</string>
+    <string name="district_jharkhand_label">District (Jharkhand) *</string>
+    <string name="locality_area_label">Locality / Area *</string>
+    <string name="rent_per_month_label">Rent / mo (₹) *</string>
+    <string name="deposit_label">Deposit (₹)</string>
+    <string name="rooms_available_label">Rooms Available</string>
+    <string name="publish_listing_cta">Publish Listing</string>
+
+    <!-- Profile -->
+    <string name="profile_title">Profile</string>
+    <string name="my_profile_title">My Profile</string>
+    <string name="welcome_to_roomee">Welcome to Roomee</string>
+    <string name="sign_in_or_register">Sign In or Register</string>
+    <string name="help_and_support">Help &amp; Support</string>
+    <string name="terms_and_privacy">Terms &amp; Privacy Policy</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="apply_cta">Apply</string>
 </resources>

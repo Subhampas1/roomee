@@ -1,0 +1,152 @@
+<resources>
+    <!-- Never translate Roomee app name -->
+    <string name="app_name" translatable="false">Roomee</string>
+    <string name="internet_required_title">इंटरनेट कनेक्शन आवश्यक है</string>
+    <string name="internet_required_message">लाइव कमरे, चैट और बुकिंग देखने के लिए मोबाइल डेटा या Wi-Fi चालू करें।</string>
+    <string name="offline_banner_title">इंटरनेट बंद है</string>
+    <string name="offline_banner_subtitle">मोबाइल डेटा या Wi-Fi चालू करें</string>
+    <string name="action_retry">पुनः प्रयास</string>
+    <string name="action_network_settings">सेटिंग्स</string>
+    <string name="action_mobile_data">मोबाइल डेटा</string>
+    <string name="action_dismiss">बंद करें</string>
+    <string name="action_scroll_to_top">ऊपर जाएं</string>
+    <string name="loading_more_stays">और कमरे लोड हो रहे हैं…</string>
+    <string name="load_more_stays">और कमरे देखें</string>
+    <string name="saved_stays_empty_title">अभी कोई सहेजा गया कमरा नहीं</string>
+    <string name="saved_stays_empty_subtitle">किसी भी कमरे को शॉर्टलिस्ट करने के लिए हार्ट आइकन पर टैप करें।</string>
+    <string name="favorite_add">शॉर्टलिस्ट में जोड़ें</string>
+    <string name="favorite_remove">शॉर्टलिस्ट से हटाएं</string>
+    <string name="theme_mode_label">थीम</string>
+    <string name="booking_code_copied">बुकिंग कोड %1$s कॉपी हो गया</string>
+    <string name="request_call_cta">अनुरोध</string>
+    <string name="call_applicant_cta">आवेदक</string>
+    <string name="host_privacy_note">मालिक का मोबाइल नंबर निजी रहता है।</string>
+    <string name="callback_request_title">कॉल बैक का अनुरोध करें</string>
+    <string name="callback_request_sent">कॉल बैक अनुरोध भेज दिया गया है! अब होस्ट आपसे संपर्क कर सकते हैं।</string>
+    <string name="chat_privacy_subtitle">इन-ऐप चैट • मोबाइल नंबर निजी रहते हैं</string>
+    <string name="notif_channel_bookings_name">बुकिंग और विज़िट अलर्ट</string>
+    <string name="notif_channel_bookings_desc">बुकिंग या विज़िट अनुरोध की स्थिति बदलने पर तुरंत अलर्ट।</string>
+    <string name="notif_channel_messages_name">संदेश</string>
+    <string name="notif_channel_messages_desc">होस्ट और रूम खोजने वालों के नए संदेश।</string>
+    <string name="notif_channel_updates_name">नए कमरे और अपडेट</string>
+    <string name="notif_channel_updates_desc">नए कमरे और Roomee के नियमित अपडेट।</string>
+    <string name="notifications_title">अपडेट और अलर्ट</string>
+    <string name="notifications_mark_all_read">सभी पढ़ा चिह्नित करें</string>
+    <string name="notifications_check_updates">अपडेट जांचें</string>
+    <string name="notifications_clear_all">सभी साफ करें</string>
+    <string name="notifications_enable_push_title">डिवाइस सूचनाएं चालू करें</string>
+    <string name="notifications_enable_push_subtitle">बुकिंग पुष्टि, नए कमरों और संदेशों के लिए तुरंत अलर्ट पाएं।</string>
+    <string name="notifications_enable_push_cta">अलर्ट चालू करें</string>
+    <string name="notifications_empty_title">अभी कोई अपडेट नहीं</string>
+    <string name="notifications_empty_subtitle">नए कमरे, बुकिंग पुष्टि और संदेश यहां दिखाई देंगे।</string>
+    <string name="notif_pref_bookings">बुकिंग पुष्टि</string>
+    <string name="notif_pref_new_stays">नए कमरों की सूची</string>
+    <string name="notif_pref_messages">चैट संदेश</string>
+    <string name="notif_pref_periodic">नियमित अपडेट</string>
+    <string name="notif_pref_email">ईमेल सूचनाएं</string>
+    <string name="admin_broadcast_title">प्लेटफ़ॉर्म अपडेट भेजें</string>
+    <string name="admin_broadcast_subtitle">सभी उपयोगकर्ताओं को नया अपडेट या सूचना भेजें</string>
+    <string name="notif_test_push_cta">टेस्ट पुश नोटिफ़िकेशन भेजें</string>
+    <string name="notif_test_push_sent">टेस्ट नोटिफ़िकेशन भेज दिया गया!</string>
+    <string name="notif_badge_booking">बुकिंग</string>
+    <string name="notif_badge_message">संदेश</string>
+    <string name="notif_badge_new_stay">नया कमरा</string>
+    <string name="notif_badge_update">अपडेट</string>
+    <string name="notif_action_open_chat">जवाब दें</string>
+    <string name="notif_action_view_stay">कमरा देखें</string>
+    <string name="splash_tagline">छात्रों के लिए चुनिंदा कमरे और ठहरने की जगह</string>
+    <string name="splash_logo_cd">Roomee ऐप लोगो</string>
+    <string name="continue_with_google">Google से जारी रखें</string>
+    <string name="google_logo_cd">Google लोगो</string>
+    <string name="or_continue_with_email">या ईमेल से जारी रखें</string>
+
+    <!-- Navigation -->
+    <string name="nav_explore">खोजें</string>
+    <string name="nav_bookings">बुकिंग</string>
+    <string name="nav_admin">एडमिन</string>
+    <string name="nav_list">जोड़ें</string>
+    <string name="nav_profile">प्रोफ़ाइल</string>
+
+    <!-- Jharkhand District & Home -->
+    <string name="all_jharkhand">संपूर्ण झारखंड</string>
+    <string name="select_jharkhand_district">झारखंड का जिला चुनें</string>
+    <string name="search_district_placeholder">झारखंड का जिला खोजें...</string>
+    <string name="no_district_match">झारखंड में कोई मेल खाता जिला नहीं मिला</string>
+    <string name="use_current_location">वर्तमान लोकेशन का उपयोग करें</string>
+    <string name="location_detected_city">शहर %1$s चुना गया</string>
+    <string name="location_outside_jharkhand">झारखंड का जिला नहीं मिला। कृपया मैन्युअल चुनें।</string>
+    <string name="location_permission_manual_note">लोकेशन अनुमति नहीं मिली। कृपया मैन्युअल रूप से शहर चुनें।</string>
+    <string name="change_language">भाषा बदलें</string>
+    <string name="language_and_region">भाषा और क्षेत्र</string>
+    <string name="language_label">भाषा</string>
+    <string name="search_stays_placeholder">जिला, इलाका, Single Bed, 1BHK खोजें...</string>
+    <string name="all_stays">सभी</string>
+    <string name="boys">लड़के</string>
+    <string name="girls">लड़कियां</string>
+    <string name="budget_label">बजट</string>
+    <string name="verified_label">सत्यापित</string>
+    <string name="saved_label">सहेजे गए</string>
+    <string name="available_label">उपलब्ध</string>
+    <string name="clear_all">सभी हटाएं</string>
+    <string name="reset_all_filters">फ़िल्टर रीसेट करें</string>
+    <string name="no_matching_stays">कोई कमरा नहीं मिला</string>
+    <string name="try_clearing_filters">फ़िल्टर हटाकर देखें या झारखंड का दूसरा जिला चुनें।</string>
+    <string name="filter_stays">कमरे फ़िल्टर करें</string>
+    <string name="per_month">प्रति माह</string>
+
+    <!-- Map & Property Details -->
+    <string name="view_in_map">मैप में देखें</string>
+    <string name="book_room">कमरा बुक करें</string>
+    <string name="schedule_visit">विज़िट शेड्यूल करें</string>
+    <string name="monthly_rent">मासिक किराया</string>
+    <string name="security_deposit">सिक्योरिटी डिपॉज़िट</string>
+    <string name="about_this_stay">विवरण</string>
+    <string name="amenities_title">सुविधाएं</string>
+    <string name="hosted_by">होस्ट</string>
+    <string name="verified_host">सत्यापित होस्ट</string>
+    <string name="message_cta">संदेश</string>
+    <string name="type_label">प्रकार</string>
+    <string name="preference_label">पसंद</string>
+    <string name="deposit_short">डिपॉज़िट</string>
+
+    <!-- Booking Sheet -->
+    <string name="reserve_your_stay">अपना कमरा बुक करें</string>
+    <string name="review_and_confirm">समीक्षा और पुष्टि</string>
+    <string name="reservation_sent_title">बुकिंग अनुरोध भेजा गया!</string>
+    <string name="visit_sent_title">विज़िट अनुरोध भेजा गया!</string>
+    <string name="contact_number_required">आपका संपर्क नंबर *</string>
+    <string name="review_booking">बुकिंग जांचें</string>
+    <string name="send_room_reservation">कमरा बुकिंग भेजें</string>
+    <string name="confirm_visit_request">विज़िट की पुष्टि करें</string>
+    <string name="done_cta">हो गया</string>
+    <string name="view_bookings">बुकिंग देखें</string>
+
+    <!-- Bookings Screen -->
+    <string name="my_bookings">मेरी बुकिंग</string>
+    <string name="booking_desk">बुकिंग डेस्क</string>
+    <string name="your_booking_passes">आपके बुकिंग पास</string>
+    <string name="sign_in_to_continue">जारी रखने के लिए साइन इन करें</string>
+    <string name="cancel_cta">रद्द करें</string>
+    <string name="confirm_cta">पुष्टि करें</string>
+    <string name="decline_cta">अस्वीकार करें</string>
+    <string name="applicant_mobile_label">आवेदक का मोबाइल:</string>
+
+    <!-- Add Property -->
+    <string name="list_your_stay">अपना कमरा लिस्ट करें</string>
+    <string name="district_jharkhand_label">जिला (झारखंड) *</string>
+    <string name="locality_area_label">इलाका / क्षेत्र *</string>
+    <string name="rent_per_month_label">मासिक किराया (₹) *</string>
+    <string name="deposit_label">सिक्योरिटी डिपॉज़िट (₹)</string>
+    <string name="rooms_available_label">उपलब्ध कमरे</string>
+    <string name="publish_listing_cta">लिस्टिंग प्रकाशित करें</string>
+
+    <!-- Profile -->
+    <string name="profile_title">प्रोफ़ाइल</string>
+    <string name="my_profile_title">मेरी प्रोफ़ाइल</string>
+    <string name="welcome_to_roomee">Roomee में आपका स्वागत है</string>
+    <string name="sign_in_or_register">साइन इन या रजिस्टर करें</string>
+    <string name="help_and_support">सहायता और समर्थन</string>
+    <string name="terms_and_privacy">नियम और गोपनीयता नीति</string>
+    <string name="sign_out">साइन आउट</string>
+    <string name="apply_cta">लागू करें</string>
+</resources>

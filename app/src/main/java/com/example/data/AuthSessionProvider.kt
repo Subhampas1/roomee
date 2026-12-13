@@ -18,6 +18,9 @@ interface AuthSessionProvider {
     fun signInWithGoogleToken(idToken: String, onSuccess: (AuthUserSession) -> Unit, onFailure: (Exception) -> Unit)
     fun signInWithEmail(email: String, pass: String, onSuccess: (AuthUserSession) -> Unit, onFailure: (Exception) -> Unit)
     fun registerWithEmail(email: String, pass: String, onSuccess: (AuthUserSession, Boolean, String?) -> Unit, onFailure: (Exception) -> Unit)
+    fun resendVerificationEmail(email: String, pass: String, onResult: (Boolean, String?) -> Unit) {
+        onResult(false, "Resend verification is unavailable.")
+    }
 }
 
 class FirebaseAuthSessionProvider : AuthSessionProvider {
@@ -109,7 +112,15 @@ class FirebaseAuthSessionProvider : AuthSessionProvider {
                 val user = result.user
                 val cleanEmail = user?.email?.trim()?.lowercase()
                 if (user != null && !cleanEmail.isNullOrBlank()) {
-                    onSuccess(AuthUserSession(user.uid, cleanEmail, user.isEmailVerified))
+                    if (user.isEmailVerified) {
+                        onSuccess(AuthUserSession(user.uid, cleanEmail, true, user.displayName))
+                    } else {
+                        // Reload in case email verification was completed externally or via Firebase Console
+                        user.reload().addOnCompleteListener {
+                            val refreshedEmail = user.email?.trim()?.lowercase() ?: cleanEmail
+                            onSuccess(AuthUserSession(user.uid, refreshedEmail, user.isEmailVerified, user.displayName))
+                        }
+                    }
                 } else {
                     onFailure(IllegalStateException("User unavailable"))
                 }
@@ -144,5 +155,44 @@ class FirebaseAuthSessionProvider : AuthSessionProvider {
                 }
             }
             .addOnFailureListener { onFailure(it) }
+    }
+
+    override fun resendVerificationEmail(
+        email: String,
+        pass: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val auth = firebaseAuth ?: run {
+            onResult(false, "Auth unavailable")
+            return
+        }
+        val cleanEmail = email.trim().lowercase()
+        auth.signInWithEmailAndPassword(cleanEmail, pass)
+            .addOnSuccessListener { result ->
+                val user = result.user
+                if (user == null) {
+                    auth.signOut()
+                    onResult(false, "User unavailable")
+                    return@addOnSuccessListener
+                }
+                user.reload().addOnCompleteListener {
+                    if (user.isEmailVerified) {
+                        auth.signOut()
+                        onResult(true, "Your email is already verified. Tap Sign In now.")
+                    } else {
+                        user.sendEmailVerification().addOnCompleteListener { task ->
+                            auth.signOut()
+                            if (task.isSuccessful) {
+                                onResult(true, "Verification email sent to $cleanEmail.")
+                            } else {
+                                onResult(false, task.exception?.localizedMessage ?: "Failed to send verification email.")
+                            }
+                        }
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                onResult(false, e.localizedMessage ?: "Invalid email or password.")
+            }
     }
 }

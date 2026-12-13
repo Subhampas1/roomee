@@ -53,28 +53,41 @@ class RoomeeFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        val prefs = DataStoreUserPreferences(applicationContext)
-        val allowed = when (parsed.category) {
-            NotificationCategory.BOOKING_CONFIRMATION -> prefs.bookingAlertsEnabled.value
-            NotificationCategory.NEW_LISTING -> prefs.newListingAlertsEnabled.value
-            NotificationCategory.MESSAGE -> prefs.messageAlertsEnabled.value
-            NotificationCategory.REGULAR_UPDATE -> prefs.periodicUpdatesEnabled.value
-        }
-        if (!allowed) return
-
-        // Persist received push so user can inspect it even after tapping/dismissing
         serviceScope.launch {
             runCatching {
-                val existing = NotificationJsonCodec.decode(prefs.storedNotificationsJson.value)
-                if (existing.none { it.id == parsed.id }) {
-                    val merged = (listOf(parsed) + existing)
-                        .sortedByDescending { it.timestamp }
-                        .take(50)
-                    prefs.saveNotificationsJson(NotificationJsonCodec.encode(merged))
+                val prefs = DataStoreUserPreferences(applicationContext)
+                prefs.awaitLoaded()
+
+                val allowed = when (parsed.category) {
+                    NotificationCategory.BOOKING_CONFIRMATION -> prefs.bookingAlertsEnabled.value
+                    NotificationCategory.NEW_LISTING -> prefs.newListingAlertsEnabled.value
+                    NotificationCategory.MESSAGE -> prefs.messageAlertsEnabled.value
+                    NotificationCategory.REGULAR_UPDATE -> prefs.periodicUpdatesEnabled.value
                 }
+                if (!allowed) return@launch
+
+                val shownIds = prefs.shownNotificationIds.value
+                val dismissedIds = prefs.dismissedNotificationIds.value
+                val existing = NotificationJsonCodec.decode(prefs.storedNotificationsJson.value)
+                val key = RoomeeNotificationHelper.dedupeKey(parsed)
+
+                if (
+                    parsed.id in shownIds ||
+                    key in shownIds ||
+                    parsed.id in dismissedIds ||
+                    existing.any { it.id == parsed.id || RoomeeNotificationHelper.dedupeKey(it) == key }
+                ) {
+                    return@launch
+                }
+
+                val merged = (listOf(parsed) + existing)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                    .take(50)
+                prefs.saveNotificationsJson(NotificationJsonCodec.encode(merged))
+                prefs.markNotificationsShown(listOf(parsed.id, key))
+                AndroidSystemNotifier(applicationContext).notify(parsed)
             }
         }
-
-        AndroidSystemNotifier(applicationContext).notify(parsed)
     }
 }
