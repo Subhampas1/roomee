@@ -10,10 +10,12 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,7 +123,11 @@ import com.example.ui.components.AuthBottomSheet
 import com.example.ui.components.BookingBottomSheet
 import com.example.ui.components.ChatSheet
 import com.example.ui.components.FavoriteHeartButton
+import com.example.ui.components.MapTileMath
 import com.example.ui.components.RoomeeAsyncImage
+import com.example.ui.components.RoomeeMapPreview
+import com.example.ui.components.iconPressScale
+import com.example.ui.components.rememberRoomeeHaptics
 import com.example.ui.theme.VerifiedEmerald
 import com.example.ui.theme.VerifiedEmeraldContainer
 import com.example.utils.JharkhandDistricts
@@ -149,6 +155,7 @@ fun PropertyDetailsScreen(
     val allListings by viewModel.allListingsRaw.collectAsStateWithLifecycle()
     val property = listings.find { it.id == propertyId } ?: allListings.find { it.id == propertyId }
     val context = LocalContext.current
+    val haptics = rememberRoomeeHaptics()
 
     var showBookingSheet by remember { mutableStateOf(false) }
     var bookingInitialMode by remember { mutableStateOf("Book Room") }
@@ -294,6 +301,7 @@ fun PropertyDetailsScreen(
 
                     Button(
                         onClick = {
+                            haptics.thump()
                             bookingInitialMode = if (property.roomsAvailable > 0) "Book Room" else "Schedule Visit"
                             if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
                                 showBookingSheet = true
@@ -594,8 +602,10 @@ fun PropertyDetailsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
+                    val mapIconInteraction = remember { MutableInteractionSource() }
                     FilledTonalIconButton(
                         onClick = {
+                            haptics.tap()
                             LocationUtils.openInMaps(
                                 context = context,
                                 title = property.title,
@@ -604,8 +614,10 @@ fun PropertyDetailsScreen(
                                 lng = property.lng
                             )
                         },
+                        interactionSource = mapIconInteraction,
                         modifier = Modifier
                             .size(48.dp)
+                            .iconPressScale(mapIconInteraction)
                             .testTag("details_view_in_map_button"),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
@@ -660,7 +672,27 @@ fun PropertyDetailsScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                RoomeeMapPreview(
+                    lat = property.lat,
+                    lng = property.lng,
+                    label = property.locality.ifBlank { MapTileMath.formatCoordinates(property.lat, property.lng) },
+                    actionLabel = stringResource(R.string.open_in_maps),
+                    testTagName = "details_map_preview",
+                    onClick = {
+                        haptics.tap()
+                        LocationUtils.openInMaps(
+                            context = context,
+                            title = property.title,
+                            locality = property.locality,
+                            lat = property.lat,
+                            lng = property.lng
+                        )
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Specs Grid Cards
                 val normalizedRoomType = normalizeRoomTypeDisplay(property.roomType)
@@ -856,6 +888,7 @@ fun PropertyDetailsScreen(
                             ) {
                                 FilledTonalButton(
                                     onClick = {
+                                        haptics.tap()
                                         if (!currentUserEmail.isNullOrBlank()) {
                                             if (property.id.isNotBlank()) showChatSheet = true
                                         } else {
@@ -881,6 +914,7 @@ fun PropertyDetailsScreen(
 
                                 OutlinedButton(
                                     onClick = {
+                                        haptics.tap()
                                         if (currentUserProfile != null && !currentUserEmail.isNullOrBlank()) {
                                             showCallbackDialog = true
                                         } else {
@@ -919,14 +953,22 @@ fun PropertyDetailsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val backInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .size(48.dp)
+                    .iconPressScale(backInteraction)
                     .clip(CircleShape)
-                    .clickable { onBack() }
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = LocalIndication.current
+                    ) {
+                        haptics.tap()
+                        onBack()
+                    }
             ) {
                 Icon(
                     imageVector = if (isModal) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
@@ -946,14 +988,20 @@ fun PropertyDetailsScreen(
                     )
                 }
 
+                val shareInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .size(48.dp)
+                        .iconPressScale(shareInteraction)
                         .clip(CircleShape)
-                        .clickable {
+                        .clickable(
+                            interactionSource = shareInteraction,
+                            indication = LocalIndication.current
+                        ) {
+                            haptics.tap()
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(

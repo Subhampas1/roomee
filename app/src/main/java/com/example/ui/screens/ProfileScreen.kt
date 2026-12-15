@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.notifications.RoomeeNotificationHelper
 import com.example.ui.components.AuthBottomSheet
+import com.example.ui.components.rememberRoomeeHaptics
 import com.example.ui.theme.DarkPrimaryContainer
 import com.example.ui.theme.DarkVerifiedEmerald
 import com.example.ui.theme.LocalRoomeeDarkTheme
@@ -104,6 +105,7 @@ fun ProfileScreen(
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val preferredLanguage by viewModel.preferredLanguage.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = rememberRoomeeHaptics()
     var hasPushPermission by remember {
         mutableStateOf(RoomeeNotificationHelper.hasNotificationPermission(context))
     }
@@ -188,7 +190,10 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.height(20.dp))
                             Button(
-                                onClick = { showAuthSheet = true },
+                                onClick = {
+                                    haptics.tap()
+                                    showAuthSheet = true
+                                },
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = MaterialTheme.shapes.large,
                                 colors = ButtonDefaults.buttonColors(
@@ -515,7 +520,10 @@ fun ProfileScreen(
 
                 item {
                     Button(
-                        onClick = onLogout,
+                        onClick = {
+                            haptics.thump()
+                            onLogout()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp),
@@ -803,8 +811,12 @@ private fun ProfileStatCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val haptics = rememberRoomeeHaptics()
     Card(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.clickable {
+            haptics.tap()
+            onClick()
+        },
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -849,10 +861,14 @@ fun ProfileActionRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
+    val haptics = rememberRoomeeHaptics()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable {
+                haptics.tap()
+                onClick()
+            }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -883,6 +899,7 @@ private fun NotificationPrefRow(
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptics = rememberRoomeeHaptics()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -895,7 +912,10 @@ private fun NotificationPrefRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = { next ->
+                haptics.tick()
+                onCheckedChange(next)
+            },
             modifier = Modifier.testTag(testTag)
         )
     }

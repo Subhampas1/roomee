@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -112,11 +113,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -129,11 +129,14 @@ import com.example.R
 import com.example.data.PropertyListing
 import com.example.data.normalizeGenderDisplay
 import com.example.data.normalizeRoomTypeDisplay
+import com.example.ui.components.AnimatedActionIcon
 import com.example.ui.components.AuthBottomSheet
 import com.example.ui.components.FavoriteHeartButton
 import com.example.ui.components.RoomeeAsyncImage
 import com.example.ui.components.ScrollToTopFab
+import com.example.ui.components.iconPressScale
 import com.example.ui.components.pressScale
+import com.example.ui.components.rememberRoomeeHaptics
 import com.example.ui.components.shimmerEffect
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceContainer
@@ -154,8 +157,8 @@ fun SkeletonPropertyCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(290.dp),
-        shape = MaterialTheme.shapes.extraLarge,
+            .height(242.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -163,24 +166,24 @@ fun SkeletonPropertyCard() {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(185.dp)
+                    .height(182.dp)
                     .shimmerEffect()
             )
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
-                        .height(20.dp)
+                        .fillMaxWidth(0.7f)
+                        .height(14.dp)
                         .clip(MaterialTheme.shapes.small)
                         .shimmerEffect()
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.48f)
-                        .height(16.dp)
+                        .fillMaxWidth(0.45f)
+                        .height(12.dp)
                         .clip(MaterialTheme.shapes.small)
                         .shimmerEffect()
                 )
@@ -209,6 +212,7 @@ fun HomeScreen(
     val allListingsRaw by viewModel.allListingsRaw.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoritePropertyIds.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
+    val isDetectingLocation by viewModel.isDetectingLocation.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val genderOptions = listOf("All", "Boys", "Girls")
@@ -224,7 +228,7 @@ fun HomeScreen(
     }
 
     val focusManager = LocalFocusManager.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberRoomeeHaptics()
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -367,10 +371,23 @@ fun HomeScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
+                        val districtChevronRotation by animateFloatAsState(
+                            targetValue = if (showDistrictSheet) 180f else 0f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            label = "district_chevron_rotation"
+                        )
+                        val districtInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
                                 .clip(MaterialTheme.shapes.small)
-                                .clickable { showDistrictSheet = true }
+                                .iconPressScale(districtInteraction, pressedScale = 0.94f)
+                                .clickable(
+                                    interactionSource = districtInteraction,
+                                    indication = LocalIndication.current
+                                ) {
+                                    haptics.tap()
+                                    showDistrictSheet = true
+                                }
                                 .padding(horizontal = 2.dp, vertical = 3.dp)
                                 .testTag("home_district_selector"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -395,15 +412,23 @@ fun HomeScreen(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = null,
                                 tint = headerContentColor.copy(alpha = 0.85f),
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .graphicsLayer { rotationZ = districtChevronRotation }
                             )
                         }
                     }
 
+                    val notifInteraction = remember { MutableInteractionSource() }
                     IconButton(
-                        onClick = onNavigateToNotifications,
+                        onClick = {
+                            haptics.tap()
+                            onNavigateToNotifications()
+                        },
+                        interactionSource = notifInteraction,
                         modifier = Modifier
                             .size(48.dp)
+                            .iconPressScale(notifInteraction)
                             .clip(CircleShape)
                             .background(headerContentColor.copy(alpha = 0.12f))
                             .testTag("home_notifications_button")
@@ -419,11 +444,16 @@ fun HomeScreen(
                                 }
                             }
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = "Notifications and Updates",
-                                tint = headerContentColor
-                            )
+                            AnimatedActionIcon(
+                                triggerKey = unreadNotificationsCount,
+                                tiltDegrees = 14f
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notifications and Updates",
+                                    tint = headerContentColor
+                                )
+                            }
                         }
                     }
                 }
@@ -457,14 +487,20 @@ fun HomeScreen(
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty() || isSearchActive) {
-                                IconButton(onClick = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        searchQuery = ""
-                                    } else {
-                                        isSearchActive = false
-                                        focusManager.clearFocus()
-                                    }
-                                }) {
+                                val clearInteraction = remember { MutableInteractionSource() }
+                                IconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        if (searchQuery.isNotEmpty()) {
+                                            searchQuery = ""
+                                        } else {
+                                            isSearchActive = false
+                                            focusManager.clearFocus()
+                                        }
+                                    },
+                                    interactionSource = clearInteraction,
+                                    modifier = Modifier.iconPressScale(clearInteraction)
+                                ) {
                                     Icon(Icons.Default.Close, contentDescription = "Clear")
                                 }
                             }
@@ -496,10 +532,21 @@ fun HomeScreen(
                         }
                     }
                 ) {
+                    val filterInteraction = remember { MutableInteractionSource() }
+                    val tuneRotation by animateFloatAsState(
+                        targetValue = if (showFilters) 90f else 0f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "tune_rotation"
+                    )
                     FilledIconButton(
-                        onClick = { showFilters = true },
+                        onClick = {
+                            haptics.tap()
+                            showFilters = true
+                        },
+                        interactionSource = filterInteraction,
                         modifier = Modifier
                             .size(50.dp)
+                            .iconPressScale(filterInteraction)
                             .testTag("home_filters_button"),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(
@@ -507,7 +554,11 @@ fun HomeScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Icon(Icons.Default.Tune, contentDescription = "Advanced Filters")
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Advanced Filters",
+                            modifier = Modifier.graphicsLayer { rotationZ = tuneRotation }
+                        )
                     }
                 }
             }
@@ -537,7 +588,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = filterState.gender == gender,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             viewModel.updateFilter { it.copy(gender = gender) }
                         },
                         label = { Text(labelText) }
@@ -547,7 +598,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = isBudgetActive || showQuickBudgetBar,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             showQuickBudgetBar = !showQuickBudgetBar
                         },
                         leadingIcon = {
@@ -561,7 +612,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = filterState.accommodationType == roomOpt,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             val next = if (filterState.accommodationType == roomOpt) "All" else roomOpt
                             viewModel.updateFilter { it.copy(accommodationType = next) }
                         },
@@ -572,7 +623,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = verifiedOnly,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             verifiedOnly = !verifiedOnly
                         },
                         leadingIcon = {
@@ -586,7 +637,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = savedOnly,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             savedOnly = !savedOnly
                         },
                         leadingIcon = {
@@ -606,7 +657,7 @@ fun HomeScreen(
                     FilterChip(
                         selected = availableOnly,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             availableOnly = !availableOnly
                         },
                         leadingIcon = {
@@ -760,8 +811,8 @@ fun HomeScreen(
                 if (isLoading) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(4) {
                             SkeletonPropertyCard()
@@ -849,8 +900,8 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("home_listings_list"),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 84.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             itemsIndexed(
                                 items = pagedListings,
@@ -869,6 +920,7 @@ fun HomeScreen(
                                     },
                                     onClick = {
                                         if (property.id.isNotBlank()) {
+                                            haptics.tap()
                                             onPropertyClick(property.id)
                                         }
                                     },
@@ -1425,7 +1477,7 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.small)
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                            .clickable {
+                            .clickable(enabled = !isDetectingLocation) {
                                 if (LocationUtils.hasLocationPermission(context)) {
                                     viewModel.autoSelectDistrictFromLocation(force = true) { detected ->
                                         if (detected != null) {
@@ -1443,14 +1495,24 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.MyLocation,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (isDetectingLocation) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.use_current_location),
+                            text = stringResource(
+                                if (isDetectingLocation) R.string.detecting_location else R.string.use_current_location
+                            ),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -1537,22 +1599,22 @@ fun PropertyCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interactionSource)
-            .clip(MaterialTheme.shapes.extraLarge)
+            .clip(MaterialTheme.shapes.large)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             ),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(172.dp)
+                    .height(182.dp)
             ) {
                 val baseModifier = Modifier.fillMaxSize()
                 val imageModifier = if (
@@ -1582,11 +1644,11 @@ fun PropertyCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(72.dp)
+                        .height(64.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
                             )
                         )
                 )
@@ -1601,14 +1663,14 @@ fun PropertyCard(
                         shape = CircleShape,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(12.dp)
+                            .padding(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Verified, contentDescription = null, tint = verifiedFg, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = verifiedFg, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text("Verified", style = MaterialTheme.typography.labelSmall, color = verifiedFg)
                         }
                     }
@@ -1620,14 +1682,14 @@ fun PropertyCard(
                     shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp)
+                        .padding(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Bed, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.Bed, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = if (property.roomsAvailable > 0) "${property.roomsAvailable} Left" else "Full",
                             style = MaterialTheme.typography.labelSmall,
@@ -1636,7 +1698,7 @@ fun PropertyCard(
                     }
                 }
 
-                // Bottom-left quick room type pill (normalized, never shows Single Room or Co-ed)
+                // Bottom-left quick room type pill
                 val displayRoomType = normalizeRoomTypeDisplay(property.roomType)
                 val displayGender = normalizeGenderDisplay(property.genderAllowed)
                 val pillText = if (displayGender.isNotBlank()) "$displayRoomType • $displayGender" else displayRoomType
@@ -1645,13 +1707,13 @@ fun PropertyCard(
                     shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(12.dp)
+                        .padding(10.dp)
                 ) {
                     Text(
                         text = pillText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
 
@@ -1662,89 +1724,105 @@ fun PropertyCard(
                         onToggle = onToggleFavorite,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(10.dp),
+                            .padding(8.dp),
                         testTagName = if (property.id.isNotBlank()) "favorite_button_${property.id}" else "favorite_button"
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            val cardContext = LocalContext.current
+            val cardHaptics = rememberRoomeeHaptics()
+            val mapButtonInteraction = remember { MutableInteractionSource() }
+            val compactMeta = remember(property.locality, property.amenities) {
+                val amenitySnippet = property.amenities
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(2)
+                    .joinToString(" • ")
+                if (amenitySnippet.isNotBlank()) "${property.locality} • $amenitySnippet" else property.locality
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    val cardContext = LocalContext.current
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             text = property.title,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    LocationUtils.openInMaps(
-                                        context = cardContext,
-                                        title = property.title,
-                                        locality = property.locality,
-                                        lat = property.lat,
-                                        lng = property.lng
-                                    )
-                                },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag(if (property.id.isNotBlank()) "card_view_in_map_${property.id}" else "card_view_in_map")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Map,
-                                    contentDescription = stringResource(R.string.view_in_map),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(2.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = property.locality,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "₹${property.rentPerMonth}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "/mo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "₹${property.rentPerMonth}",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.ExtraBold
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = stringResource(R.string.per_month),
+                            text = compactMeta,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                if (property.amenities.isNotBlank()) {
-                    Text(
-                        text = property.amenities.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(3).joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                IconButton(
+                    onClick = {
+                        cardHaptics.tap()
+                        LocationUtils.openInMaps(
+                            context = cardContext,
+                            title = property.title,
+                            locality = property.locality,
+                            lat = property.lat,
+                            lng = property.lng
+                        )
+                    },
+                    interactionSource = mapButtonInteraction,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .iconPressScale(mapButtonInteraction)
+                        .testTag(if (property.id.isNotBlank()) "card_view_in_map_${property.id}" else "card_view_in_map")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Map,
+                        contentDescription = stringResource(R.string.view_in_map),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }

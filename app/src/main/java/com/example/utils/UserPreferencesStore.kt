@@ -43,6 +43,7 @@ interface UserPreferencesStore {
     val fcmToken: StateFlow<String>
     val preferredLanguage: StateFlow<String>
     val selectedDistrict: StateFlow<String>
+    val hasCompletedOnboarding: StateFlow<Boolean>
 
     suspend fun awaitLoaded() {}
     suspend fun toggleFavorite(propertyId: String)
@@ -62,6 +63,7 @@ interface UserPreferencesStore {
     suspend fun setFcmToken(token: String)
     suspend fun setPreferredLanguage(language: String)
     suspend fun setSelectedDistrict(district: String)
+    suspend fun setOnboardingCompleted(completed: Boolean) {}
     suspend fun clearAccountSessionData() {}
 }
 
@@ -87,6 +89,7 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val LANGUAGE = stringPreferencesKey("preferred_language")
         val SELECTED_DISTRICT = stringPreferencesKey("selected_district")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
     }
 
     private val safePrefs = dataStore.data.catch { exception ->
@@ -159,6 +162,10 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
     override val selectedDistrict: StateFlow<String> = safePrefs
         .map { it[Keys.SELECTED_DISTRICT] ?: "" }
         .stateIn(scope, SharingStarted.Eagerly, "")
+
+    override val hasCompletedOnboarding: StateFlow<Boolean> = safePrefs
+        .map { it[Keys.HAS_COMPLETED_ONBOARDING] ?: false }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     override suspend fun toggleFavorite(propertyId: String) {
         val cleanId = propertyId.trim()
@@ -288,6 +295,12 @@ class DataStoreUserPreferences(context: Context) : UserPreferencesStore {
     override suspend fun setSelectedDistrict(district: String) {
         dataStore.edit { prefs ->
             prefs[Keys.SELECTED_DISTRICT] = district.trim()
+        }
+    }
+
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = completed
         }
     }
 

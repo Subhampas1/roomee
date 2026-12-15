@@ -9,10 +9,19 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.os.CancellationSignal
 import com.example.data.PropertyListing
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -23,6 +32,13 @@ data class JharkhandDistrict(
     val lat: Double,
     val lng: Double,
     val aliases: List<String> = emptyList()
+)
+
+data class LocationDetectionResult(
+    val district: String?,
+    val lat: Double?,
+    val lng: Double?,
+    val hasFix: Boolean
 )
 
 object JharkhandDistricts {
@@ -109,6 +125,8 @@ object JharkhandDistricts {
 }
 
 object LocationUtils {
+    private const val FRESH_LOCATION_MAX_AGE_MS = 2 * 60 * 1000L
+
     fun hasLocationPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
             context,
@@ -121,39 +139,176 @@ object LocationUtils {
         return coarse || fine
     }
 
+    private fun isValidCoordinateLocation(location: Location?): Boolean {
+        if (location == null) return false
+        val lat = location.latitude
+        val lng = location.longitude
+        return !lat.isNaN() && !lng.isNaN() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            (lat != 0.0 || lng != 0.0)
+    }
+
     @SuppressLint("MissingPermission")
-    @Suppress("DEPRECATION")
-    fun detectDistrictFromLocation(context: Context): String? {
+    private fun bestLastKnownLocation(lm: LocationManager): Location? {
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+            runCatching { lm.getProviders(true) }.getOrNull()?.forEach { p ->
+                if (p !in this) add(p)
+            }
+        }
+        return providers.mapNotNull { provider ->
+            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+        }.filter { isValidCoordinateLocation(it) }
+            .maxByOrNull { it.time }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestFreshLocationFromProvider(
+        context: Context,
+        lm: LocationManager,
+        provider: String
+    ): Location? = suspendCancellableCoroutine { cont ->
+        val cancelSignal = CancellationSignal()
+        cont.invokeOnCancellation {
+            runCatching { cancelSignal.cancel() }
+        }
+        runCatching {
+            LocationManagerCompat.getCurrentLocation(
+                lm,
+                provider,
+                cancelSignal,
+                ContextCompat.getMainExecutor(context)
+            ) { location ->
+                if (cont.isActive) {
+                    cont.resume(location?.takeIf { isValidCoordinateLocation(it) })
+                }
+            }
+        }.onFailure {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun detectCurrentLocation(context: Context): Location? {
         if (!hasLocationPermission(context)) return null
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = listOf(
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.GPS_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
-        val bestLocation: Location = providers.mapNotNull { provider ->
-            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
-        }.maxByOrNull { it.time } ?: return null
 
-        JharkhandDistricts.findDistrictByLocation(bestLocation.latitude, bestLocation.longitude)
-            ?.let { return it.name }
+        val lastKnown = bestLastKnownLocation(lm)
+        val now = System.currentTimeMillis()
+        if (lastKnown != null && (now - lastKnown.time) in 0L..FRESH_LOCATION_MAX_AGE_MS) {
+            return lastKnown
+        }
 
+        val enabledProviders = buildList {
+            val allCandidateProviders = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.GPS_PROVIDER)
+            }
+            allCandidateProviders.forEach { p ->
+                val enabled = runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
+                if (enabled) add(p)
+            }
+            runCatching { lm.getProviders(true) }.getOrNull()?.forEach { p ->
+                if (p != LocationManager.PASSIVE_PROVIDER && p !in this) add(p)
+            }
+        }
+
+        if (enabledProviders.isNotEmpty()) {
+            val liveFix = withTimeoutOrNull(4500L) {
+                coroutineScope {
+                    val jobs = enabledProviders.map { provider ->
+                        async {
+                            requestFreshLocationFromProvider(context, lm, provider)
+                        }
+                    }
+                    var found: Location? = null
+                    val remaining = jobs.toMutableList()
+                    while (remaining.isNotEmpty() && found == null) {
+                        val (completedJob, loc) = select<Pair<kotlinx.coroutines.Deferred<Location?>, Location?>> {
+                            remaining.forEach { job ->
+                                job.onAwait { result -> job to result }
+                            }
+                        }
+                        remaining.remove(completedJob)
+                        if (loc != null) {
+                            found = loc
+                        }
+                    }
+                    remaining.forEach { it.cancel() }
+                    found
+                }
+            }
+            if (liveFix != null) return liveFix
+        }
+
+        return lastKnown
+    }
+
+    suspend fun detectCurrentCoordinates(context: Context): Pair<Double, Double>? {
+        val loc = detectCurrentLocation(context) ?: return null
+        return loc.latitude to loc.longitude
+    }
+
+    @Suppress("DEPRECATION")
+    fun resolveDistrictFromCoordinates(
+        context: Context,
+        lat: Double,
+        lng: Double
+    ): String? {
+        JharkhandDistricts.findDistrictByLocation(lat, lng)?.let { return it.name }
         if (Geocoder.isPresent()) {
             val addresses = runCatching {
-                Geocoder(context, Locale.ENGLISH).getFromLocation(
-                    bestLocation.latitude,
-                    bestLocation.longitude,
-                    1
-                )
+                Geocoder(context, Locale.ENGLISH).getFromLocation(lat, lng, 1)
             }.getOrNull()
             val addr = addresses?.firstOrNull()
             if (addr != null) {
-                listOfNotNull(addr.subAdminArea, addr.locality, addr.adminArea).forEach { candidate ->
+                listOfNotNull(addr.subAdminArea, addr.locality, addr.subLocality, addr.adminArea).forEach { candidate ->
                     JharkhandDistricts.findByNameOrAlias(candidate)?.let { return it.name }
                 }
             }
         }
         return null
+    }
+
+    @Suppress("DEPRECATION")
+    fun reverseGeocodeLocality(context: Context, lat: Double, lng: Double): String? {
+        if (!Geocoder.isPresent()) return null
+        val addr = runCatching {
+            Geocoder(context, Locale.ENGLISH).getFromLocation(lat, lng, 1)?.firstOrNull()
+        }.getOrNull() ?: return null
+        return listOfNotNull(
+            addr.subLocality?.trim()?.takeIf { it.isNotBlank() },
+            addr.thoroughfare?.trim()?.takeIf { it.isNotBlank() },
+            addr.locality?.trim()?.takeIf { it.isNotBlank() }
+        ).distinct().take(2).joinToString(", ").takeIf { it.isNotBlank() }
+    }
+
+    suspend fun detectDistrictResult(context: Context): LocationDetectionResult {
+        val location = detectCurrentLocation(context)
+            ?: return LocationDetectionResult(district = null, lat = null, lng = null, hasFix = false)
+        val district = resolveDistrictFromCoordinates(context, location.latitude, location.longitude)
+        return LocationDetectionResult(
+            district = district,
+            lat = location.latitude,
+            lng = location.longitude,
+            hasFix = true
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun detectDistrictFromLocation(context: Context): String? {
+        if (!hasLocationPermission(context)) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val bestLocation = bestLastKnownLocation(lm) ?: return null
+        return resolveDistrictFromCoordinates(context, bestLocation.latitude, bestLocation.longitude)
     }
 
     // Returns distance in km

@@ -21,7 +21,7 @@ import kotlinx.coroutines.withTimeout
 
 class ListingRepository : RoomeeDataSource {
     private val db: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
+        FirestoreProvider.getDatabase()
     }
 
     private val listingRefreshEvents = MutableSharedFlow<List<PropertyListing>>(extraBufferCapacity = 1)

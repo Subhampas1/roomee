@@ -1,0 +1,89 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="136dp"
+    android:viewportWidth="180"
+    android:viewportHeight="136">
+
+    <!-- Soft ambient background circle -->
+    <path
+        android:fillColor="#D9E6F7"
+        android:fillAlpha="0.65"
+        android:pathData="M90,14 A54,54 0 1,1 89.9,14 Z" />
+
+    <!-- Subtle map grid card base -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#CEC8BC"
+        android:strokeWidth="1.5"
+        android:pathData="M24,36 L156,36 Q164,36 164,44 L164,112 Q164,120 156,120 L24,120 Q16,120 16,112 L16,44 Q16,36 24,36 Z" />
+
+    <!-- Map streets / contour lines -->
+    <path
+        android:strokeColor="#E5E0D6"
+        android:strokeWidth="2"
+        android:pathData="M18,64 L162,64 M18,92 L162,92 M54,38 L54,118 M126,38 L126,118" />
+
+    <!-- Highlighted diagonal avenue -->
+    <path
+        android:strokeColor="#D9E6F7"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M24,108 L76,78 L112,88 L154,48" />
+
+    <!-- Skyline silhouettes -->
+    <path
+        android:fillColor="#0F2942"
+        android:fillAlpha="0.14"
+        android:pathData="M28,118 L28,74 L46,74 L46,118 Z M132,118 L132,68 L152,68 L152,118 Z" />
+
+    <!-- Left modern hostel building -->
+    <path
+        android:fillColor="#0F2942"
+        android:pathData="M36,114 L36,68 L64,68 L64,114 Z" />
+    <path
+        android:fillColor="#D9E6F7"
+        android:pathData="M42,76 L48,76 L48,83 L42,83 Z M52,76 L58,76 L58,83 L52,83 Z M42,88 L48,88 L48,95 L42,95 Z M52,88 L58,88 L58,95 L52,95 Z" />
+
+    <!-- Right residential block -->
+    <path
+        android:fillColor="#1A3759"
+        android:pathData="M116,114 L116,74 L144,74 L144,114 Z" />
+    <path
+        android:fillColor="#FFE4DA"
+        android:pathData="M122,82 L128,82 L128,88 L122,88 Z M132,82 L138,82 L138,88 L132,88 Z M122,94 L128,94 L128,100 L122,100 Z" />
+
+    <!-- Radar rings around primary location pin -->
+    <path
+        android:fillColor="#C64D26"
+        android:fillAlpha="0.14"
+        android:pathData="M90,94 A24,10 0 1,1 89.9,94 Z" />
+    <path
+        android:fillColor="#C64D26"
+        android:fillAlpha="0.24"
+        android:pathData="M90,98 A14,6 0 1,1 89.9,98 Z" />
+
+    <!-- Center Terracotta Location Pin -->
+    <path
+        android:fillColor="#C64D26"
+        android:pathData="M90,22 C75.6,22 64,33.6 64,48 C64,66.5 90,98 90,98 C90,98 116,66.5 116,48 C116,33.6 104.4,22 90,22 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M90,36 A11,11 0 1,1 89.9,36 Z" />
+    <!-- House silhouette inside pin -->
+    <path
+        android:fillColor="#0F2942"
+        android:pathData="M84,48 L90,42.5 L96,48 L96,53 L84,53 Z" />
+
+    <!-- Verified Emerald Stay Dot -->
+    <path
+        android:fillColor="#147451"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M136,42 A9,9 0 1,1 135.9,42 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M132,51 L135,54 L141,47.5" />
+</vector>

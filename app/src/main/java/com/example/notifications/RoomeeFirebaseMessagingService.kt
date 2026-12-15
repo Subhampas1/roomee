@@ -28,7 +28,7 @@ class RoomeeFirebaseMessagingService : FirebaseMessagingService() {
                 val authUser = FirebaseAuth.getInstance().currentUser
                 val email = authUser?.email?.trim()?.lowercase()
                 if (!email.isNullOrBlank() && !email.contains("/") && authUser.isEmailVerified) {
-                    val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
+                    val db = com.example.data.FirestoreProvider.getDatabase()
                     db.collection("users").document(email).update("fcmToken", cleanToken)
                 }
             }

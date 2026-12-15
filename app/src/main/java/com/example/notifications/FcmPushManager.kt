@@ -152,7 +152,7 @@ object FcmPushManager {
                         authUser.email?.trim()?.lowercase() == cleanEmail
                     ) {
                         runCatching {
-                            val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
+                            val db = com.example.data.FirestoreProvider.getDatabase()
                             db.collection("users").document(cleanEmail).update("fcmToken", token)
                         }
                     }
@@ -180,7 +180,7 @@ object FcmPushManager {
                 authUser.email?.trim()?.lowercase() == cleanEmail
             ) {
                 runCatching {
-                    val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
+                    val db = com.example.data.FirestoreProvider.getDatabase()
                     db.collection("users").document(cleanEmail).update("fcmToken", token).await()
                 }
             }

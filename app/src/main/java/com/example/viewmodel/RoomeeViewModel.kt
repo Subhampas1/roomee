@@ -102,6 +102,10 @@ class RoomeeViewModel @JvmOverloads constructor(
     val periodicUpdatesEnabled: StateFlow<Boolean> = preferencesStore.periodicUpdatesEnabled
     val preferredLanguage: StateFlow<String> = preferencesStore.preferredLanguage
     val selectedDistrict: StateFlow<String> = preferencesStore.selectedDistrict
+    val hasCompletedOnboarding: StateFlow<Boolean> = preferencesStore.hasCompletedOnboarding
+
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded
 
     private val authListener: (AuthUserSession?) -> Unit = { session ->
         val nextEmail = session?.email?.trim()?.lowercase()
@@ -155,6 +159,9 @@ class RoomeeViewModel @JvmOverloads constructor(
 
     private val _isRefreshingNotifications = MutableStateFlow(false)
     val isRefreshingNotifications: StateFlow<Boolean> = _isRefreshingNotifications
+
+    private val _isDetectingLocation = MutableStateFlow(false)
+    val isDetectingLocation: StateFlow<Boolean> = _isDetectingLocation
 
     private var refreshJob: Job? = null
     private var digestRefreshJob: Job? = null
@@ -347,6 +354,12 @@ class RoomeeViewModel @JvmOverloads constructor(
     fun setPreferredLanguage(language: String) {
         viewModelScope.launch {
             preferencesStore.setPreferredLanguage(language)
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            preferencesStore.setOnboardingCompleted(true)
         }
     }
 
@@ -1357,6 +1370,11 @@ class RoomeeViewModel @JvmOverloads constructor(
                 }
         }
 
+        viewModelScope.launch {
+            preferencesStore.awaitLoaded()
+            _preferencesLoaded.value = true
+        }
+
         if (initialLoadingDelayMs > 0L) {
             viewModelScope.launch {
                 repository.allListings.collect { list ->
@@ -1393,19 +1411,35 @@ class RoomeeViewModel @JvmOverloads constructor(
         }
     }
 
+    suspend fun hasSavedDistrict(): Boolean {
+        preferencesStore.awaitLoaded()
+        return preferencesStore.selectedDistrict.value.trim().isNotBlank()
+    }
+
     fun autoSelectDistrictFromLocation(
         force: Boolean = false,
         onResult: (String?) -> Unit = {}
     ) {
-        val alreadySelected = preferencesStore.selectedDistrict.value.trim()
-        if (!force && alreadySelected.isNotBlank()) {
-            onResult(JharkhandDistricts.findByNameOrAlias(alreadySelected)?.name ?: alreadySelected)
-            return
-        }
         viewModelScope.launch {
-            val detected = withContext(ioDispatcher) {
-                runCatching { LocationUtils.detectDistrictFromLocation(getApplication()) }.getOrNull()
+            preferencesStore.awaitLoaded()
+            val alreadySelected = preferencesStore.selectedDistrict.value.trim()
+            if (!force && alreadySelected.isNotBlank()) {
+                onResult(JharkhandDistricts.findByNameOrAlias(alreadySelected)?.name ?: alreadySelected)
+                return@launch
             }
+            if (!LocationUtils.hasLocationPermission(getApplication())) {
+                onResult(null)
+                return@launch
+            }
+            _isDetectingLocation.value = true
+            val result = try {
+                withContext(ioDispatcher) {
+                    runCatching { LocationUtils.detectDistrictResult(getApplication()) }.getOrNull()
+                }
+            } finally {
+                _isDetectingLocation.value = false
+            }
+            val detected = result?.district
             if (detected != null) {
                 selectDistrict(detected)
                 if (force) {
@@ -1414,9 +1448,46 @@ class RoomeeViewModel @JvmOverloads constructor(
                 onResult(detected)
             } else {
                 if (force) {
-                    showToast(getApplication<Application>().getString(R.string.location_outside_jharkhand))
+                    val msgRes = if (result?.hasFix == true) {
+                        R.string.location_outside_jharkhand
+                    } else {
+                        R.string.location_fix_unavailable
+                    }
+                    showToast(getApplication<Application>().getString(msgRes))
                 }
                 onResult(null)
+            }
+        }
+    }
+
+    fun detectCurrentPinLocation(
+        onResult: (lat: Double?, lng: Double?, district: String?, locality: String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            if (!LocationUtils.hasLocationPermission(ctx)) {
+                onResult(null, null, null, null)
+                return@launch
+            }
+            _isDetectingLocation.value = true
+            try {
+                val resolved = withContext(ioDispatcher) {
+                    val coords = runCatching { LocationUtils.detectCurrentCoordinates(ctx) }.getOrNull()
+                        ?: return@withContext null
+                    val (lat, lng) = coords
+                    val district = runCatching { LocationUtils.resolveDistrictFromCoordinates(ctx, lat, lng) }.getOrNull()
+                    val locality = runCatching { LocationUtils.reverseGeocodeLocality(ctx, lat, lng) }.getOrNull()
+                    Triple(coords, district, locality)
+                }
+                if (resolved != null) {
+                    val (coords, district, locality) = resolved
+                    onResult(coords.first, coords.second, district, locality)
+                } else {
+                    showToast(ctx.getString(R.string.location_fix_unavailable))
+                    onResult(null, null, null, null)
+                }
+            } finally {
+                _isDetectingLocation.value = false
             }
         }
     }

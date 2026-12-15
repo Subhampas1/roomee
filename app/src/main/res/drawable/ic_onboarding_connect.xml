@@ -1,0 +1,68 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="136dp"
+    android:viewportWidth="180"
+    android:viewportHeight="136">
+
+    <!-- Soft ambient circle -->
+    <path
+        android:fillColor="#E1F5EC"
+        android:fillAlpha="0.8"
+        android:pathData="M90,14 A54,54 0 1,1 89.9,14 Z" />
+
+    <!-- Main Booking Pass Card -->
+    <path
+        android:fillColor="#0F2942"
+        android:pathData="M34,34 L132,34 Q140,34 140,42 L140,104 Q140,112 132,112 L34,112 Q26,112 26,104 L26,42 Q26,34 34,34 Z" />
+
+    <!-- Card header bar lines -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M42,50 L94,50 Q96,50 96,52.5 Q96,55 94,55 L42,55 Q40,55 40,52.5 Q40,50 42,50 Z" />
+    <path
+        android:fillColor="#98BEFA"
+        android:pathData="M42,63 L78,63 Q80,63 80,65 Q80,67 78,67 L42,67 Q40,67 40,65 Q40,63 42,63 Z" />
+
+    <!-- Perforated divider -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.25"
+        android:strokeWidth="1.5"
+        android:pathData="M36,78 L130,78" />
+
+    <!-- Booking Pass QR / Key Code blocks -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.9"
+        android:pathData="M42,88 L56,88 L56,100 L42,100 Z" />
+    <path
+        android:fillColor="#C64D26"
+        android:pathData="M45,91 L53,91 L53,97 L45,97 Z" />
+    <path
+        android:fillColor="#72D6AE"
+        android:pathData="M64,90 L108,90 Q110,90 110,92.5 Q110,95 108,95 L64,95 Q62,95 62,92.5 Q62,90 64,90 Z" />
+
+    <!-- Floating Verified Shield / Privacy Callback Badge -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#CEC8BC"
+        android:strokeWidth="1.5"
+        android:pathData="M114,58 L152,58 Q158,58 158,64 L158,110 Q158,116 152,116 L114,116 Q108,116 108,110 L108,64 Q108,58 114,58 Z" />
+
+    <!-- Shield icon inside floating card -->
+    <path
+        android:fillColor="#147451"
+        android:pathData="M133,68 L146,73.5 L146,84 C146,92.5 140.4,100.2 133,102.5 C125.6,100.2 120,92.5 120,84 L120,73.5 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M127.5,85.5 L131.5,89.5 L139,81.5" />
+
+    <!-- Accent sparkle dot -->
+    <path
+        android:fillColor="#C64D26"
+        android:pathData="M142,24 A5,5 0 1,1 141.9,24 Z" />
+</vector>

@@ -1,0 +1,82 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="136dp"
+    android:viewportWidth="180"
+    android:viewportHeight="136">
+
+    <!-- Soft ambient circle -->
+    <path
+        android:fillColor="#FFE4DA"
+        android:fillAlpha="0.65"
+        android:pathData="M90,14 A54,54 0 1,1 89.9,14 Z" />
+
+    <!-- Ground shadow -->
+    <path
+        android:fillColor="#0F2942"
+        android:fillAlpha="0.10"
+        android:pathData="M34,118 L146,118 Q150,118 150,121 Q150,124 146,124 L34,124 Q30,124 30,121 Q30,118 34,118 Z" />
+
+    <!-- Main modern stay building -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#0F2942"
+        android:strokeWidth="2"
+        android:pathData="M38,44 L118,44 Q124,44 124,50 L124,118 L32,118 L32,50 Q32,44 38,44 Z" />
+
+    <!-- Terracotta slanted roof -->
+    <path
+        android:fillColor="#C64D26"
+        android:pathData="M24,48 L78,20 L132,48 L124,54 L78,30 L32,54 Z" />
+
+    <!-- Lit cozy windows & study desk silhouette -->
+    <path
+        android:fillColor="#D9E6F7"
+        android:pathData="M44,58 L72,58 Q75,58 75,61 L75,80 Q75,83 72,83 L44,83 Q41,83 41,80 L41,61 Q41,58 44,58 Z" />
+    <path
+        android:fillColor="#0F2942"
+        android:fillAlpha="0.22"
+        android:pathData="M45,73 L71,73 L71,79 L45,79 Z" />
+
+    <!-- Cozy bed card inside right half -->
+    <path
+        android:fillColor="#FFF2DB"
+        android:pathData="M85,58 L112,58 Q115,58 115,61 L115,80 Q115,83 112,83 L85,83 Q82,83 82,80 L82,61 Q82,58 85,58 Z" />
+    <path
+        android:fillColor="#C64D26"
+        android:pathData="M86,72 L111,72 L111,79 L86,79 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M87,66 L96,66 Q98,66 98,69 L98,72 L87,72 Z" />
+
+    <!-- Entrance door -->
+    <path
+        android:fillColor="#0F2942"
+        android:pathData="M68,90 L88,90 Q91,90 91,93 L91,118 L65,118 L65,93 Q65,90 68,90 Z" />
+    <path
+        android:fillColor="#FFE4DA"
+        android:pathData="M83,103 A2,2 0 1,1 82.9,103 Z" />
+
+    <!-- Floating Price / Filter Tag Card -->
+    <path
+        android:fillColor="#0F2942"
+        android:pathData="M106,78 L156,78 Q162,78 162,84 L162,106 Q162,112 156,112 L106,112 Q100,112 100,106 L100,84 Q100,78 106,78 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M111,88 L138,88 Q140,88 140,90 Q140,92 138,92 L111,92 Q109,92 109,90 Q109,88 111,88 Z" />
+    <path
+        android:fillColor="#72D6AE"
+        android:pathData="M111,98 L149,98 Q151,98 151,100 Q151,102 149,102 L111,102 Q109,102 109,100 Q109,98 111,98 Z" />
+
+    <!-- Verified badge -->
+    <path
+        android:fillColor="#147451"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M138,30 A12,12 0 1,1 137.9,30 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M132.5,42 L136.5,46 L144.5,37.5" />
+</vector>

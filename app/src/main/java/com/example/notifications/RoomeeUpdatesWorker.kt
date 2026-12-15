@@ -142,7 +142,7 @@ class RoomeeUpdatesWorker(
             if (FirebaseApp.getApps(applicationContext).isEmpty()) {
                 FirebaseApp.initializeApp(applicationContext)
             }
-            val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "roomee")
+            val db = com.example.data.FirestoreProvider.getDatabase()
             val authUser = FirebaseAuth.getInstance().currentUser
             val userEmail = authUser?.email?.trim()?.lowercase()
                 ?.takeIf { authUser.isEmailVerified && !it.contains("/") }
@@ -275,6 +275,9 @@ class RoomeeUpdatesWorker(
                 toNotify.forEach { notifier.notify(it) }
             }
             prefs.setLastDigestTimestamp(now)
+            runCatching {
+                com.example.utils.AppStorageManager.trimCachesIfNeeded(applicationContext)
+            }
             Result.success()
         } catch (_: Exception) {
             Result.retry()

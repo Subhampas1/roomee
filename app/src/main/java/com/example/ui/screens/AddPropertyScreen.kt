@@ -1,17 +1,21 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +39,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -46,11 +52,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -61,6 +69,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +90,13 @@ import com.example.R
 import com.example.data.PropertyListing
 import com.example.data.isBhkRoomType
 import com.example.ui.components.AuthBottomSheet
+import com.example.ui.components.LocationMapPickerDialog
+import com.example.ui.components.MapTileMath
+import com.example.ui.components.RoomeeMapPreview
+import com.example.ui.components.iconPressScale
+import com.example.ui.components.rememberRoomeeHaptics
 import com.example.utils.JharkhandDistricts
+import com.example.utils.LocationUtils
 import com.example.viewmodel.RoomeeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -91,17 +106,64 @@ fun AddPropertyScreen(
     onBack: () -> Unit
 ) {
     val currentUserProfile by viewModel.currentUserProfile.collectAsStateWithLifecycle()
+    val savedDistrict by viewModel.selectedDistrict.collectAsStateWithLifecycle()
+    val isDetectingLocation by viewModel.isDetectingLocation.collectAsStateWithLifecycle()
     var showAuthSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val haptics = rememberRoomeeHaptics()
+
+    val initialDistrictMeta = remember {
+        JharkhandDistricts.findByNameOrAlias(savedDistrict)
+            ?: JharkhandDistricts.findByNameOrAlias(JharkhandDistricts.DEFAULT_DISTRICT)!!
+    }
 
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var selectedDistrict by remember { mutableStateOf("Hazaribagh") }
+    var selectedDistrict by remember { mutableStateOf(initialDistrictMeta.name) }
     var showDistrictDialog by remember { mutableStateOf(false) }
+    var showMapPicker by remember { mutableStateOf(false) }
+    var pinnedLat by remember { mutableDoubleStateOf(initialDistrictMeta.lat) }
+    var pinnedLng by remember { mutableDoubleStateOf(initialDistrictMeta.lng) }
+    var hasCustomPin by remember { mutableStateOf(false) }
     var locality by remember { mutableStateOf("") }
     var rent by remember { mutableStateOf("") }
     var deposit by remember { mutableStateOf("") }
     var roomsCount by remember { mutableIntStateOf(1) }
+
+    var pendingPinCallback by remember { mutableStateOf<((Double, Double) -> Unit)?>(null) }
+
+    val detectAndApplyPin: (((Double, Double) -> Unit)?) -> Unit = { onLocated ->
+        viewModel.detectCurrentPinLocation { lat, lng, detectedDistrict, detectedLocality ->
+            if (lat != null && lng != null) {
+                pinnedLat = lat
+                pinnedLng = lng
+                hasCustomPin = true
+                if (!detectedDistrict.isNullOrBlank()) {
+                    selectedDistrict = detectedDistrict
+                }
+                if (locality.isBlank() && !detectedLocality.isNullOrBlank()) {
+                    locality = detectedLocality
+                }
+                onLocated?.invoke(lat, lng)
+            }
+        }
+    }
+
+    val pinLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val callback = pendingPinCallback
+        pendingPinCallback = null
+        if (granted || LocationUtils.hasLocationPermission(context)) {
+            detectAndApplyPin(callback)
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.location_permission_manual_note),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     var roomType by remember { mutableStateOf("Single Bed") }
     var roomTypeExpanded by remember { mutableStateOf(false) }
@@ -160,7 +222,15 @@ fun AddPropertyScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    val backInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onBack()
+                        },
+                        interactionSource = backInteraction,
+                        modifier = Modifier.iconPressScale(backInteraction)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -301,6 +371,105 @@ fun AddPropertyScreen(
                     shape = MaterialTheme.shapes.medium
                 )
 
+                // Exact Property Map Location Pinning
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.property_location_pin_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (hasCustomPin) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.location_tagged_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    RoomeeMapPreview(
+                        lat = pinnedLat,
+                        lng = pinnedLng,
+                        label = "$selectedDistrict • ${MapTileMath.formatCoordinates(pinnedLat, pinnedLng)}",
+                        actionLabel = stringResource(R.string.tag_location_on_map),
+                        testTagName = "add_property_map_preview",
+                        onClick = { showMapPicker = true }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.tap()
+                                showMapPicker = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("add_property_tag_map_button"),
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.tag_location_on_map),
+                                maxLines = 1
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.tap()
+                                if (LocationUtils.hasLocationPermission(context)) {
+                                    detectAndApplyPin(null)
+                                } else {
+                                    pendingPinCallback = null
+                                    runCatching {
+                                        pinLocationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    }
+                                }
+                            },
+                            enabled = !isDetectingLocation,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("add_property_use_my_location_button"),
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            if (isDetectingLocation) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (isDetectingLocation) R.string.detecting_location else R.string.use_my_location
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = rent,
@@ -345,10 +514,20 @@ fun AddPropertyScreen(
                             Text("Live inventory shown to finders", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            val decInteraction = remember { MutableInteractionSource() }
+                            val incInteraction = remember { MutableInteractionSource() }
                             IconButton(
-                                onClick = { if (roomsCount > 1) roomsCount-- },
+                                onClick = {
+                                    if (roomsCount > 1) {
+                                        haptics.tick()
+                                        roomsCount--
+                                    }
+                                },
                                 enabled = roomsCount > 1,
-                                modifier = Modifier.size(48.dp)
+                                interactionSource = decInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .iconPressScale(decInteraction)
                             ) {
                                 Icon(Icons.Default.Remove, contentDescription = "Decrease")
                             }
@@ -359,8 +538,16 @@ fun AddPropertyScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             )
                             IconButton(
-                                onClick = { if (roomsCount < 50) roomsCount++ },
-                                modifier = Modifier.size(48.dp)
+                                onClick = {
+                                    if (roomsCount < 50) {
+                                        haptics.tick()
+                                        roomsCount++
+                                    }
+                                },
+                                interactionSource = incInteraction,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .iconPressScale(incInteraction)
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = "Increase")
                             }
@@ -449,6 +636,7 @@ fun AddPropertyScreen(
                         FilterChip(
                             selected = isSelected,
                             onClick = {
+                                haptics.tick()
                                 val updated = if (isSelected) {
                                     activeTokens.filterNot { it.equals(preset, ignoreCase = true) }
                                 } else {
@@ -503,12 +691,12 @@ fun AddPropertyScreen(
 
             Button(
                 onClick = {
+                    haptics.confirm()
                     val profile = currentUserProfile
                     if (profile == null) {
                         showAuthSheet = true
                         return@Button
                     }
-                    val districtMeta = JharkhandDistricts.findByNameOrAlias(selectedDistrict)
                     val formattedLocality = JharkhandDistricts.buildLocalityWithDistrict(locality, selectedDistrict)
                     val newListing = PropertyListing(
                         title = title.trim(),
@@ -520,8 +708,8 @@ fun AddPropertyScreen(
                         roomsAvailable = roomsCount.coerceAtLeast(1),
                         genderAllowed = genderAllowed,
                         amenities = amenities.trim(),
-                        lat = districtMeta?.lat ?: 23.9935,
-                        lng = districtMeta?.lng ?: 85.3585,
+                        lat = pinnedLat,
+                        lng = pinnedLng,
                         ownerName = ownerName.trim().ifBlank { profile.name.ifBlank { "Host" } },
                         ownerPhone = ownerPhone.trim().ifBlank { profile.phone },
                         ownerEmail = profile.email,
@@ -585,6 +773,10 @@ fun AddPropertyScreen(
                                     .clip(MaterialTheme.shapes.small)
                                     .clickable {
                                         selectedDistrict = district.name
+                                        if (!hasCustomPin) {
+                                            pinnedLat = district.lat
+                                            pinnedLng = district.lng
+                                        }
                                         showDistrictDialog = false
                                     }
                                     .padding(horizontal = 10.dp, vertical = 12.dp)
@@ -608,6 +800,35 @@ fun AddPropertyScreen(
                 TextButton(onClick = { showDistrictDialog = false }) {
                     Text(stringResource(R.string.action_dismiss))
                 }
+            }
+        )
+    }
+
+    if (showMapPicker) {
+        LocationMapPickerDialog(
+            initialLat = pinnedLat,
+            initialLng = pinnedLng,
+            districtName = selectedDistrict,
+            isDetectingLocation = isDetectingLocation,
+            onRequestMyLocation = { onLocated ->
+                if (LocationUtils.hasLocationPermission(context)) {
+                    detectAndApplyPin(onLocated)
+                } else {
+                    pendingPinCallback = onLocated
+                    runCatching {
+                        pinLocationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                }
+            },
+            onDismiss = { showMapPicker = false },
+            onConfirmPin = { newLat, newLng ->
+                pinnedLat = newLat
+                pinnedLng = newLng
+                hasCustomPin = true
+                JharkhandDistricts.findDistrictByLocation(newLat, newLng)?.let { matched ->
+                    selectedDistrict = matched.name
+                }
+                showMapPicker = false
             }
         )
     }

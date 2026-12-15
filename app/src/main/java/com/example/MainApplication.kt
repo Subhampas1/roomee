@@ -8,6 +8,7 @@ import coil.memory.MemoryCache
 import com.example.notifications.FcmPushManager
 import com.example.notifications.RoomeeNotificationHelper
 import com.example.notifications.RoomeeUpdatesWorker
+import com.example.utils.AppStorageManager
 import com.example.utils.DataStoreUserPreferences
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,9 @@ class MainApplication : Application(), ImageLoaderFactory {
         FirebaseApp.initializeApp(this)
         RoomeeNotificationHelper.createNotificationChannels(this)
         appStartupScope.launch {
+            runCatching {
+                AppStorageManager.trimCachesIfNeeded(this@MainApplication)
+            }
             runCatching {
                 val prefs = DataStoreUserPreferences(this@MainApplication)
                 FcmPushManager.syncTopicSubscriptions(
@@ -42,17 +46,17 @@ class MainApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("roomee_image_cache"))
-                    .maxSizeBytes(50L * 1024L * 1024L)
+                    .directory(cacheDir.resolve(AppStorageManager.IMAGE_CACHE_DIR_NAME))
+                    .maxSizeBytes(AppStorageManager.MAX_IMAGE_CACHE_BYTES)
                     .build()
             }
             .crossfade(250)
-            .respectCacheHeaders(false)
+            .respectCacheHeaders(true)
             .build()
     }
 }

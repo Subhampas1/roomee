@@ -73,8 +73,10 @@
     <string name="search_district_placeholder">झारखंड का जिला खोजें...</string>
     <string name="no_district_match">झारखंड में कोई मेल खाता जिला नहीं मिला</string>
     <string name="use_current_location">वर्तमान लोकेशन का उपयोग करें</string>
+    <string name="detecting_location">लोकेशन खोजी जा रही है…</string>
     <string name="location_detected_city">शहर %1$s चुना गया</string>
     <string name="location_outside_jharkhand">झारखंड का जिला नहीं मिला। कृपया मैन्युअल चुनें।</string>
+    <string name="location_fix_unavailable">डिवाइस लोकेशन नहीं मिल सकी। कृपया GPS/लोकेशन चालू करें या शहर चुनें।</string>
     <string name="location_permission_manual_note">लोकेशन अनुमति नहीं मिली। कृपया मैन्युअल रूप से शहर चुनें।</string>
     <string name="change_language">भाषा बदलें</string>
     <string name="language_and_region">भाषा और क्षेत्र</string>
@@ -96,6 +98,8 @@
 
     <!-- Map & Property Details -->
     <string name="view_in_map">मैप में देखें</string>
+    <string name="property_location_title">प्रॉपर्टी लोकेशन</string>
+    <string name="open_in_maps">मैप्स में खोलें</string>
     <string name="book_room">कमरा बुक करें</string>
     <string name="schedule_visit">विज़िट शेड्यूल करें</string>
     <string name="monthly_rent">मासिक किराया</string>
@@ -139,6 +143,12 @@
     <string name="deposit_label">सिक्योरिटी डिपॉज़िट (₹)</string>
     <string name="rooms_available_label">उपलब्ध कमरे</string>
     <string name="publish_listing_cta">लिस्टिंग प्रकाशित करें</string>
+    <string name="property_location_pin_title">मैप पर सटीक लोकेशन चुनें</string>
+    <string name="tag_location_on_map">मैप पर पिन करें</string>
+    <string name="location_tagged_badge">पिन किया गया</string>
+    <string name="pin_location_hint">मैप को ड्रैग करें या अपने कमरे की जगह पर टैप करें।</string>
+    <string name="confirm_pin_location">लोकेशन सेव करें</string>
+    <string name="use_my_location">मेरी लोकेशन</string>
 
     <!-- Profile -->
     <string name="profile_title">प्रोफ़ाइल</string>
@@ -149,4 +159,36 @@
     <string name="terms_and_privacy">नियम और गोपनीयता नीति</string>
     <string name="sign_out">साइन आउट</string>
     <string name="apply_cta">लागू करें</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">छोड़ें</string>
+    <string name="onboarding_next">आगे बढ़ें</string>
+    <string name="onboarding_back">पीछे</string>
+    <string name="onboarding_get_started">शुरू करें</string>
+    <string name="onboarding_step_counter">चरण %1$d / %2$d</string>
+    <string name="onboarding_how_it_helps_label">Roomee कैसे मदद करता है</string>
+
+    <string name="onboarding_slide1_badge">24 जिले</string>
+    <string name="onboarding_slide1_quote">“आपका नया सफर एक ऐसी जगह का हकदार है जो पहले दिन से घर जैसा लगे।”</string>
+    <string name="onboarding_slide1_title">झारखंड के हर शहर में सही कमरा</string>
+    <string name="onboarding_slide1_help1_title">नज़दीकी सत्यापित कमरे</string>
+    <string name="onboarding_slide1_help1_desc">अपने कॉलेज या ऑफिस के पास सत्यापित पीजी, सिंगल रूम और फ्लैट आसानी से खोजें।</string>
+    <string name="onboarding_slide1_help2_title">जाने से पहले मैप पर सटीक लोकेशन</string>
+    <string name="onboarding_slide1_help2_desc">विज़िट करने से पहले ही मैप पर वास्तविक लोकेशन देखें ताकि कोई उलझन न रहे।</string>
+
+    <string name="onboarding_slide2_badge">पूरी स्पष्टता</string>
+    <string name="onboarding_slide2_quote">“अच्छा कमरा सिर्फ चार दीवारें नहीं — सुरक्षा, भरोसा और सही किराया है।”</string>
+    <string name="onboarding_slide2_title">साफ़ विकल्प, बिना किसी झंझट के</string>
+    <string name="onboarding_slide2_help1_title">आपके बजट के अनुसार कमरे</string>
+    <string name="onboarding_slide2_help1_desc">सिंगल बेड, डबल रूम और 1BHK/2BHK को किराये और पसंद के अनुसार आसानी से देखें।</string>
+    <string name="onboarding_slide2_help2_title">किराया और डिपॉज़िट की साफ जानकारी</string>
+    <string name="onboarding_slide2_help2_desc">फैसला लेने से पहले मासिक किराया और BHK डिपॉज़िट नियम स्पष्ट रूप से देखें।</string>
+
+    <string name="onboarding_slide3_badge">सीधा जुड़ाव</string>
+    <string name="onboarding_slide3_quote">“कमरा खोजना या किराये पर देना मिनटों का काम होना चाहिए, हफ्तों की दौड़ नहीं।”</string>
+    <string name="onboarding_slide3_title">विज़िट करें, बुक करें या लिस्ट करें</string>
+    <string name="onboarding_slide3_help1_title">सुरक्षित विज़िट और कॉल अनुरोध</string>
+    <string name="onboarding_slide3_help1_desc">नंबर सार्वजनिक किए बिना सत्यापित होस्ट से विज़िट या कॉल बैक का अनुरोध करें।</string>
+    <string name="onboarding_slide3_help2_title">मिनटों में अपना कमरा लिस्ट करें</string>
+    <string name="onboarding_slide3_help2_desc">मैप पर लोकेशन पिन करें, बुकिंग अनुरोध प्रबंधित करें और किरायेदारों से सीधे जुड़ें।</string>
 </resources>

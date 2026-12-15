@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -14,8 +15,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,19 +35,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -168,9 +172,24 @@ fun FavoriteHeartButton(
     modifier: Modifier = Modifier,
     testTagName: String = "favorite_button"
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberRoomeeHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    var previousFavorite by remember { mutableStateOf(isFavorite) }
+    val burstProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(isFavorite) {
+        if (isFavorite && !previousFavorite) {
+            burstProgress.snapTo(0f)
+            burstProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 360)
+            )
+        }
+        previousFavorite = isFavorite
+    }
+
     val scale by animateFloatAsState(
-        targetValue = if (isFavorite) 1.15f else 1f,
+        targetValue = if (isFavorite) 1.16f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -181,30 +200,46 @@ fun FavoriteHeartButton(
     Surface(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.45f),
-        modifier = modifier.size(40.dp)
+        modifier = modifier
+            .size(40.dp)
+            .iconPressScale(interactionSource, pressedScale = 0.84f)
     ) {
-        IconButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggle()
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag(testTagName)
-        ) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                contentDescription = stringResource(
-                    if (isFavorite) R.string.favorite_remove else R.string.favorite_add
-                ),
-                tint = if (isFavorite) FavoriteRose else Color.White,
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (burstProgress.value in 0.01f..0.99f) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val p = burstProgress.value
+                    val radius = (size.minDimension * 0.3f) + (size.minDimension * 0.48f * p)
+                    drawCircle(
+                        color = FavoriteRose.copy(alpha = (1f - p) * 0.75f),
+                        radius = radius,
+                        style = Stroke(width = (3.dp.toPx() * (1f - p)).coerceAtLeast(1f))
+                    )
+                }
+            }
+            IconButton(
+                onClick = {
+                    if (!isFavorite) haptics.confirm() else haptics.tap()
+                    onToggle()
+                },
+                interactionSource = interactionSource,
                 modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    }
-            )
+                    .fillMaxSize()
+                    .testTag(testTagName)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = stringResource(
+                        if (isFavorite) R.string.favorite_remove else R.string.favorite_add
+                    ),
+                    tint = if (isFavorite) FavoriteRose else Color.White,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                )
+            }
         }
     }
 }
@@ -216,7 +251,8 @@ fun ScrollToTopFab(
     modifier: Modifier = Modifier,
     testTagName: String = "scroll_to_top_fab"
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberRoomeeHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
@@ -225,14 +261,16 @@ fun ScrollToTopFab(
     ) {
         SmallFloatingActionButton(
             onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                haptics.tick()
                 onClick()
             },
+            interactionSource = interactionSource,
             shape = CircleShape,
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .size(48.dp)
+                .iconPressScale(interactionSource, pressedScale = 0.88f)
                 .testTag(testTagName)
         ) {
             Icon(

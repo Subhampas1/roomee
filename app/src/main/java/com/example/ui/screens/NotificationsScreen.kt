@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +74,8 @@ import com.example.data.NotificationCategory
 import com.example.data.NotificationTargetType
 import com.example.notifications.RoomeeNotificationHelper
 import com.example.notifications.RoomeeUpdatesWorker
+import com.example.ui.components.iconPressScale
+import com.example.ui.components.rememberRoomeeHaptics
 import com.example.viewmodel.RoomeeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +87,7 @@ fun NotificationsScreen(
     onOpenBookings: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = rememberRoomeeHaptics()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val isRefreshingNotifications by viewModel.isRefreshingNotifications.collectAsStateWithLifecycle()
@@ -127,18 +131,32 @@ fun NotificationsScreen(
                     }
                 },
                 navigationIcon = {
+                    val backInteraction = remember { MutableInteractionSource() }
                     IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("notifications_back_button")
+                        onClick = {
+                            haptics.tap()
+                            onBack()
+                        },
+                        interactionSource = backInteraction,
+                        modifier = Modifier
+                            .iconPressScale(backInteraction)
+                            .testTag("notifications_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
+                    val refreshInteraction = remember { MutableInteractionSource() }
                     IconButton(
-                        onClick = { viewModel.refreshUpdatesDigest(force = true) },
+                        onClick = {
+                            haptics.tap()
+                            viewModel.refreshUpdatesDigest(force = true)
+                        },
                         enabled = !isRefreshingNotifications,
-                        modifier = Modifier.testTag("notifications_refresh_button")
+                        interactionSource = refreshInteraction,
+                        modifier = Modifier
+                            .iconPressScale(refreshInteraction)
+                            .testTag("notifications_refresh_button")
                     ) {
                         if (isRefreshingNotifications) {
                             CircularProgressIndicator(
@@ -154,7 +172,10 @@ fun NotificationsScreen(
                     }
                     if (unreadCount > 0) {
                         TextButton(
-                            onClick = { viewModel.markAllNotificationsRead() },
+                            onClick = {
+                                haptics.confirm()
+                                viewModel.markAllNotificationsRead()
+                            },
                             modifier = Modifier.testTag("notifications_mark_all_read")
                         ) {
                             Icon(
@@ -167,9 +188,16 @@ fun NotificationsScreen(
                         }
                     }
                     if (notifications.isNotEmpty()) {
+                        val clearInteraction = remember { MutableInteractionSource() }
                         IconButton(
-                            onClick = { viewModel.clearNotifications() },
-                            modifier = Modifier.testTag("notifications_clear_button")
+                            onClick = {
+                                haptics.thump()
+                                viewModel.clearNotifications()
+                            },
+                            interactionSource = clearInteraction,
+                            modifier = Modifier
+                                .iconPressScale(clearInteraction)
+                                .testTag("notifications_clear_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteSweep,
@@ -199,7 +227,10 @@ fun NotificationsScreen(
                 item {
                     FilterChip(
                         selected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
+                        onClick = {
+                            haptics.tick()
+                            selectedCategory = null
+                        },
                         label = { Text("All (${notifications.size})") },
                         modifier = Modifier.testTag("notif_filter_all")
                     )
@@ -209,6 +240,7 @@ fun NotificationsScreen(
                     FilterChip(
                         selected = selectedCategory == category,
                         onClick = {
+                            haptics.tick()
                             selectedCategory = if (selectedCategory == category) null else category
                         },
                         label = { Text("${category.label} ($count)") },
@@ -324,6 +356,7 @@ fun NotificationsScreen(
                         NotificationCard(
                             notification = notif,
                             onClick = {
+                                haptics.tap()
                                 viewModel.markNotificationRead(notif.id)
                                 when (notif.targetType) {
                                     NotificationTargetType.BOOKINGS -> onOpenBookings()

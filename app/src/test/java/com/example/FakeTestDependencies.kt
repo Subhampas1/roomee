@@ -373,7 +373,8 @@ class FakeNetworkMonitor(
 
 class FakeUserPreferencesStore(
     initialFavorites: Set<String> = emptySet(),
-    initialTheme: com.example.utils.ThemePreference = com.example.utils.ThemePreference.SYSTEM
+    initialTheme: com.example.utils.ThemePreference = com.example.utils.ThemePreference.SYSTEM,
+    initialOnboardingCompleted: Boolean = false
 ) : com.example.utils.UserPreferencesStore {
     private val _favorites = MutableStateFlow(initialFavorites)
     override val favoritePropertyIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _favorites
@@ -419,6 +420,9 @@ class FakeUserPreferencesStore(
 
     private val _selectedDistrict = MutableStateFlow("")
     override val selectedDistrict: kotlinx.coroutines.flow.StateFlow<String> = _selectedDistrict
+
+    private val _onboardingCompleted = MutableStateFlow(initialOnboardingCompleted)
+    override val hasCompletedOnboarding: kotlinx.coroutines.flow.StateFlow<Boolean> = _onboardingCompleted
 
     override suspend fun toggleFavorite(propertyId: String) {
         _favorites.update { current ->
@@ -492,6 +496,10 @@ class FakeUserPreferencesStore(
 
     override suspend fun setSelectedDistrict(district: String) {
         _selectedDistrict.value = district.trim()
+    }
+
+    override suspend fun setOnboardingCompleted(completed: Boolean) {
+        _onboardingCompleted.value = completed
     }
 
     override suspend fun clearAccountSessionData() {

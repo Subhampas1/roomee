@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,7 +34,8 @@ class SplashScreenTest {
             MyApplicationTheme {
                 RoomeeSplashScreen(
                     onSplashFinished = { finished = true },
-                    displayDurationMs = 1100L
+                    displayDurationMs = 900L,
+                    isReadyToDismiss = true
                 )
             }
         }
@@ -39,14 +43,44 @@ class SplashScreenTest {
         // Visible immediately on the first frame without waiting for a fade-in delay
         composeTestRule.mainClock.advanceTimeByFrame()
         composeTestRule.onNodeWithTag("roomee_splash_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("splash_loading_line").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Roomee app logo").assertIsDisplayed()
         composeTestRule.onNodeWithText("Roomee").assertIsDisplayed()
         composeTestRule.onNodeWithText("Curated student stays & rooms").assertIsDisplayed()
         assertFalse(finished)
 
-        // Advance past displayDurationMs (1100ms) + fade-out (180ms)
+        // Advance past displayDurationMs (900ms) + progress finish (140ms)
         composeTestRule.mainClock.autoAdvance = true
-        composeTestRule.mainClock.advanceTimeBy(1400L)
+        composeTestRule.mainClock.advanceTimeBy(1300L)
+        composeTestRule.waitForIdle()
+        assertTrue(finished)
+    }
+
+    @Test
+    fun `splash screen stays single and continuous until data loading is ready`() {
+        composeTestRule.mainClock.autoAdvance = false
+        var isReady by mutableStateOf(false)
+        var finished = false
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                RoomeeSplashScreen(
+                    onSplashFinished = { finished = true },
+                    displayDurationMs = 500L,
+                    isReadyToDismiss = isReady
+                )
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(1200L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("roomee_splash_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("splash_loading_line").assertIsDisplayed()
+        assertFalse(finished)
+
+        isReady = true
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.mainClock.advanceTimeBy(400L)
         composeTestRule.waitForIdle()
         assertTrue(finished)
     }

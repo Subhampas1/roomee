@@ -2,8 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -27,13 +30,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
@@ -45,32 +51,34 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.Secondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
 fun RoomeeSplashScreen(
     onSplashFinished: () -> Unit,
-    displayDurationMs: Long = 700L
+    displayDurationMs: Long = 900L,
+    isReadyToDismiss: Boolean = true
 ) {
     val navyBg = colorResource(id = R.color.roomee_navy)
-    val contentAlpha = remember { Animatable(1f) }
-    val logoScale = remember { Animatable(0.94f) }
-    val progressFraction = remember { Animatable(0.18f) }
-    val containerAlpha = remember { Animatable(1f) }
+    val latestReady by rememberUpdatedState(isReadyToDismiss)
+    val progressFraction = remember { Animatable(0.14f) }
 
-    LaunchedEffect(Unit) {
-        launch {
-            logoScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-        }
-        launch {
+    val sweepTransition = rememberInfiniteTransition(label = "splash_line_sweep")
+    val sweepFraction by sweepTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "splash_sweep_x"
+    )
+
+    LaunchedEffect(displayDurationMs) {
+        val initialJob = launch {
             progressFraction.animateTo(
-                targetValue = 1f,
+                targetValue = 0.86f,
                 animationSpec = tween(
                     durationMillis = displayDurationMs.toInt().coerceAtLeast(300),
                     easing = FastOutSlowInEasing
@@ -78,9 +86,13 @@ fun RoomeeSplashScreen(
             )
         }
         delay(displayDurationMs)
-        containerAlpha.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        if (!latestReady) {
+            snapshotFlow { latestReady }.first { it }
+        }
+        initialJob.cancel()
+        progressFraction.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
         )
         onSplashFinished()
     }
@@ -96,27 +108,17 @@ fun RoomeeSplashScreen(
                     )
                 )
             )
-            .graphicsLayer { alpha = containerAlpha.value }
             .systemBarsPadding()
             .padding(horizontal = 32.dp, vertical = 36.dp)
             .testTag("roomee_splash_screen")
     ) {
         Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .graphicsLayer {
-                    alpha = contentAlpha.value
-                },
+            modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Surface(
-                modifier = Modifier
-                    .size(132.dp)
-                    .graphicsLayer {
-                        scaleX = logoScale.value
-                        scaleY = logoScale.value
-                    },
+                modifier = Modifier.size(132.dp),
                 shape = RoundedCornerShape(34.dp),
                 color = navyBg,
                 shadowElevation = 14.dp,
@@ -153,23 +155,33 @@ fun RoomeeSplashScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
-                .graphicsLayer { alpha = contentAlpha.value },
+                .padding(bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .width(96.dp)
+                    .width(124.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .testTag("splash_loading_line")
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progressFraction.value.coerceIn(0f, 1f))
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(Secondary)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Secondary.copy(alpha = 0.85f),
+                                    Color.White.copy(alpha = 0.92f),
+                                    Secondary
+                                ),
+                                start = Offset(sweepFraction * 220f - 60f, 0f),
+                                end = Offset(sweepFraction * 220f + 60f, 0f)
+                            )
+                        )
                 )
             }
         }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,9 +29,11 @@ import com.example.data.UserProfile
 import com.example.data.VisitRequest
 import com.example.data.effectiveDeposit
 import com.example.data.isBhkRoomType
+import com.example.ui.components.MapTileMath
 import com.example.ui.screens.AddPropertyScreen
 import com.example.ui.screens.BookingsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InteractiveOnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PropertyDetailsScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -357,6 +360,7 @@ class RoomeeEnhancementsTest {
         }
 
         composeTestRule.onNodeWithTag("details_view_in_map_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("details_map_preview").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("details_request_call_button")
             .performScrollTo()
             .assertIsDisplayed()
@@ -476,5 +480,224 @@ class RoomeeEnhancementsTest {
         composeTestRule.onNodeWithTag("language_option_Hindi").performClick()
 
         assertEquals(AppLanguages.HINDI, vm.preferredLanguage.value)
+    }
+
+    @Test
+    fun mapTileMath_roundTripsCoordinatesAccurately() {
+        val sampleLat = 23.9935
+        val sampleLng = 85.3585
+        val (tileX, tileY) = MapTileMath.latLngToWorldTile(sampleLat, sampleLng, zoom = 15)
+        val (decodedLat, decodedLng) = MapTileMath.worldTileToLatLng(tileX, tileY, zoom = 15)
+
+        assertEquals(sampleLat, decodedLat, 0.0001)
+        assertEquals(sampleLng, decodedLng, 0.0001)
+    }
+
+    @Test
+    fun addPropertyScreen_mapPinPickerTagsExactLocationAndSavesCoordinates() = runTest(testDispatcher) {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        val lm = app.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        val ranchiPinLoc = android.location.Location(android.location.LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 23.3612
+            longitude = 85.3245
+            time = System.currentTimeMillis()
+        }
+        org.robolectric.Shadows.shadowOf(lm).setLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER, ranchiPinLoc)
+
+        val hostSession = AuthUserSession("host-uid", "host@roomee.com", isEmailVerified = true)
+        val hostProfile = UserProfile(email = "host@roomee.com", name = "Host", role = "Room Lister")
+        val repo = FakeRoomeeDataSource(initialUsers = listOf(hostProfile))
+        val vm = RoomeeViewModel(
+            app,
+            repo,
+            FakeAuthSessionProvider(hostSession),
+            FakeImageUploader(),
+            initialLoadingDelayMs = 0L,
+            networkMonitor = FakeNetworkMonitor(true),
+            preferencesStore = FakeUserPreferencesStore(),
+            ioDispatcher = testDispatcher
+        )
+        activateFlows(vm)
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                AddPropertyScreen(viewModel = vm, onBack = {})
+            }
+        }
+
+        // Open interactive map pin picker dialog
+        composeTestRule.onNodeWithTag("add_property_tag_map_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("location_map_picker_dialog").assertIsDisplayed()
+
+        // Snap pin to current device location inside map picker and confirm
+        composeTestRule.onNodeWithTag("map_picker_my_location_button").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText("23.3612", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("confirm_pin_location_button").performClick()
+
+        // Enter required listing fields and publish
+        composeTestRule.onNodeWithText("Property Title *").performScrollTo().performTextInput("Lalpur Map Pinned Stay")
+        composeTestRule.onNodeWithText(app.getString(R.string.locality_area_label)).performScrollTo().performTextInput("Lalpur")
+        composeTestRule.onNodeWithText(app.getString(R.string.rent_per_month_label)).performScrollTo().performTextInput("5200")
+        composeTestRule.onNodeWithText(app.getString(R.string.publish_listing_cta)).performScrollTo().performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            repo.insertedListings.isNotEmpty()
+        }
+        val saved = repo.insertedListings.first()
+        assertEquals(23.3612, saved.lat, 0.0001)
+        assertEquals(85.3245, saved.lng, 0.0001)
+        assertTrue(saved.locality.contains("Ranchi"))
+    }
+
+    @Test
+    fun onboarding_storyFlowDisplaysQuotesBenefitsWithoutSelectionsAndCompletes() = runTest(testDispatcher) {
+        val prefs = FakeUserPreferencesStore(initialOnboardingCompleted = false)
+        val vm = RoomeeViewModel(
+            app,
+            FakeRoomeeDataSource(),
+            FakeAuthSessionProvider(),
+            FakeImageUploader(),
+            initialLoadingDelayMs = 0L,
+            networkMonitor = FakeNetworkMonitor(true),
+            preferencesStore = prefs,
+            ioDispatcher = testDispatcher
+        )
+        activateFlows(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.hasCompletedOnboarding.collect {} }
+
+        var finishedCalled = false
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                InteractiveOnboardingScreen(
+                    viewModel = vm,
+                    onFinishOnboarding = { finishedCalled = true }
+                )
+            }
+        }
+
+        // Slide 1: Quote, title, benefits, and no selection chips
+        composeTestRule.onNodeWithTag("onboarding_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide1_quote)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide1_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide1_help1_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("onboarding_city_Ranchi").assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("onboarding_use_location_button").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("onboarding_next_button").performClick()
+
+        // Slide 2: Quote, title, benefits, and no room/budget selection chips
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText(app.getString(R.string.onboarding_slide2_title))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide2_quote)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide2_help1_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("onboarding_room_1BHK").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("onboarding_next_button").performClick()
+
+        // Slide 3: Quote, benefits, no role selection, and Start Exploring completes onboarding
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText(app.getString(R.string.onboarding_slide3_title))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide3_quote)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide3_help2_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("onboarding_role_lister").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("onboarding_start_button").performClick()
+
+        assertTrue(vm.hasCompletedOnboarding.value)
+        assertTrue(prefs.hasCompletedOnboarding.value)
+        assertTrue(finishedCalled)
+    }
+
+    @Test
+    fun onboarding_skipMarksOnboardingComplete() = runTest(testDispatcher) {
+        val prefs = FakeUserPreferencesStore(initialOnboardingCompleted = false)
+        val vm = RoomeeViewModel(
+            app,
+            FakeRoomeeDataSource(),
+            FakeAuthSessionProvider(),
+            FakeImageUploader(),
+            initialLoadingDelayMs = 0L,
+            networkMonitor = FakeNetworkMonitor(true),
+            preferencesStore = prefs,
+            ioDispatcher = testDispatcher
+        )
+        activateFlows(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.hasCompletedOnboarding.collect {} }
+
+        var finishedCalled = false
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                InteractiveOnboardingScreen(
+                    viewModel = vm,
+                    onFinishOnboarding = { finishedCalled = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("onboarding_skip_button").performClick()
+        assertTrue(finishedCalled)
+        assertTrue(prefs.hasCompletedOnboarding.value)
+    }
+
+    @Test
+    fun onboarding_darkThemeDisplaysVectorIllustrationsQuotesAndStepNavigation() = runTest(testDispatcher) {
+        val prefs = FakeUserPreferencesStore(initialOnboardingCompleted = false)
+        val vm = RoomeeViewModel(
+            app,
+            FakeRoomeeDataSource(),
+            FakeAuthSessionProvider(),
+            FakeImageUploader(),
+            initialLoadingDelayMs = 0L,
+            networkMonitor = FakeNetworkMonitor(true),
+            preferencesStore = prefs,
+            ioDispatcher = testDispatcher
+        )
+        activateFlows(vm)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = true) {
+                InteractiveOnboardingScreen(
+                    viewModel = vm,
+                    onFinishOnboarding = {}
+                )
+            }
+        }
+
+        // Slide 1 illustration, quote, and step counter
+        composeTestRule.onNodeWithContentDescription(app.getString(R.string.onboarding_slide1_title))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_step_counter, 1, 3))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("onboarding_next_button").performClick()
+
+        // Slide 2 illustration, badge, and step counter
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText(app.getString(R.string.onboarding_slide2_title))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithContentDescription(app.getString(R.string.onboarding_slide2_title))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide2_badge))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("onboarding_next_button").performClick()
+
+        // Slide 3 illustration and Back button returns to Slide 2
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText(app.getString(R.string.onboarding_slide3_title))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithContentDescription(app.getString(R.string.onboarding_slide3_title))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(app.getString(R.string.onboarding_slide3_badge))
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("onboarding_back_button").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText(app.getString(R.string.onboarding_slide2_title))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

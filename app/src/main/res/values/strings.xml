@@ -72,8 +72,10 @@
     <string name="search_district_placeholder">Search district in Jharkhand...</string>
     <string name="no_district_match">No matching district in Jharkhand</string>
     <string name="use_current_location">Use Current Location</string>
+    <string name="detecting_location">Detecting location…</string>
     <string name="location_detected_city">City set to %1$s</string>
     <string name="location_outside_jharkhand">Could not match a Jharkhand district. Please choose manually.</string>
+    <string name="location_fix_unavailable">Unable to read device location. Turn on Location/GPS or choose manually.</string>
     <string name="location_permission_manual_note">Location denied. You can choose your city manually.</string>
     <string name="change_language">Change Language</string>
     <string name="language_and_region">Language &amp; Region</string>
@@ -95,6 +97,8 @@
 
     <!-- Map & Property Details -->
     <string name="view_in_map">View in Map</string>
+    <string name="property_location_title">Property Location</string>
+    <string name="open_in_maps">Open in Maps</string>
     <string name="book_room">Book Room</string>
     <string name="schedule_visit">Schedule Visit</string>
     <string name="monthly_rent">Monthly Rent</string>
@@ -138,6 +142,12 @@
     <string name="deposit_label">Deposit (₹)</string>
     <string name="rooms_available_label">Rooms Available</string>
     <string name="publish_listing_cta">Publish Listing</string>
+    <string name="property_location_pin_title">Pin Exact Location on Map</string>
+    <string name="tag_location_on_map">Tag on Map</string>
+    <string name="location_tagged_badge">Pinned</string>
+    <string name="pin_location_hint">Drag the map or tap anywhere to place the pin at your property.</string>
+    <string name="confirm_pin_location">Set Pin Location</string>
+    <string name="use_my_location">Use My Location</string>
 
     <!-- Profile -->
     <string name="profile_title">Profile</string>
@@ -148,4 +158,36 @@
     <string name="terms_and_privacy">Terms &amp; Privacy Policy</string>
     <string name="sign_out">Sign Out</string>
     <string name="apply_cta">Apply</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_get_started">Start Exploring</string>
+    <string name="onboarding_step_counter">Step %1$d of %2$d</string>
+    <string name="onboarding_how_it_helps_label">HOW ROOMEE HELPS</string>
+
+    <string name="onboarding_slide1_badge">24 Districts</string>
+    <string name="onboarding_slide1_quote">“Your next chapter deserves a space that feels like home from day one.”</string>
+    <string name="onboarding_slide1_title">Every Jharkhand City, One Map</string>
+    <string name="onboarding_slide1_help1_title">Hyper-Local Stay Discovery</string>
+    <string name="onboarding_slide1_help1_desc">Explore verified rooms, hostels, and flats close to your college or workplace across Jharkhand.</string>
+    <string name="onboarding_slide1_help2_title">Exact Map Pins Before You Go</string>
+    <string name="onboarding_slide1_help2_desc">Preview real neighborhood locations on the map so there are zero surprises on visit day.</string>
+
+    <string name="onboarding_slide2_badge">Clarity First</string>
+    <string name="onboarding_slide2_quote">“Great stays aren’t just four walls — they’re safety, clarity, and fair rent.”</string>
+    <string name="onboarding_slide2_title">Clear Choices, Zero Guesswork</string>
+    <string name="onboarding_slide2_help1_title">Rooms Tailored to Your Budget</string>
+    <string name="onboarding_slide2_help1_desc">Browse Single Beds, Double Rooms, and 1BHK/2BHK homes sorted clearly by rent and preference.</string>
+    <string name="onboarding_slide2_help2_title">Upfront Rent &amp; Deposit Terms</string>
+    <string name="onboarding_slide2_help2_desc">See honest monthly pricing and BHK-only deposit details clearly before you decide.</string>
+
+    <string name="onboarding_slide3_badge">Direct Connect</string>
+    <string name="onboarding_slide3_quote">“Finding or sharing a room should take minutes — not weeks of broker calls.”</string>
+    <string name="onboarding_slide3_title">Visit, Book, or Host with Ease</string>
+    <string name="onboarding_slide3_help1_title">Private Visit &amp; Callback Requests</string>
+    <string name="onboarding_slide3_help1_desc">Schedule a visit or request a call from verified hosts without sharing your number publicly.</string>
+    <string name="onboarding_slide3_help2_title">List Vacant Rooms in Minutes</string>
+    <string name="onboarding_slide3_help2_desc">Pin your property on the map, manage booking requests, and connect directly with tenants.</string>
 </resources>
